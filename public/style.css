@@ -93,3 +93,9 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-
 .error { color: var(--owe); font-size: 14px; min-height: 1em; margin: 0 0 8px; }
 .stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .stack button { text-align: left; }
+
+.warnings p { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; font-size: 14px;
+  background: color-mix(in srgb, var(--owe) 12%, transparent); color: var(--ink); }
+.items li.sum { color: var(--muted); border-bottom: 0; }
+.items li.raw { display: block; border: 0; }
+.items pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); padding: 8px; border-radius: 8px; margin: 4px 0 0; }

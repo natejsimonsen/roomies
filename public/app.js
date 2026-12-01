@@ -102,7 +102,12 @@ function openExpense(prefill = {}) {
   const items = prefill.items || [];
   $('#expense-items').hidden = !items.length;
   $('#expense-items summary').textContent = `${items.length} items read from receipt`;
-  $('#expense-items .items').innerHTML = items.map(i => `<li><span>${esc(i.name)}</span><span>$${Number(i.price).toFixed(2)}</span></li>`).join('');
+  $('#expense-items .items').innerHTML = items.map(i => `<li><span>${esc(i.name)}</span><span>$${Number(i.price).toFixed(2)}</span></li>`).join('')
+    + (prefill.subtotal != null ? `<li class="sum"><span>Subtotal</span><span>$${prefill.subtotal.toFixed(2)}</span></li>
+      <li class="sum"><span>Tax</span><span>$${prefill.tax.toFixed(2)}</span></li>` : '')
+    + (prefill.transcript ? `<li class="raw"><details><summary>What the model read</summary><pre>${esc(prefill.transcript)}</pre></details></li>` : '');
+  $('#expense-warnings').innerHTML = (prefill.warnings || []).map(w => `<p>⚠️ ${esc(w)}</p>`).join('');
+  if (prefill.warnings?.length) $('#expense-items').open = true;
   dlg.showModal();
 }
 form.addEventListener('change', e => {
@@ -148,14 +153,19 @@ $('#expense-list').onclick = async e => {
 };
 
 // ---------- receipt scan ----------
-function downscale(file, max = 1600) {
+// Small images get upscaled: the model misreads digits below ~1200px. Big phone photos get capped.
+function fitImage(file, min = 1600, max = 2000) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
-      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const long = Math.max(img.width, img.height);
+      const k = long < min ? min / long : Math.min(1, max / long);
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // transparent PNGs would turn black
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, c.width, c.height);
       resolve(c.toDataURL('image/jpeg', 0.85));
     };
     img.onerror = reject;
@@ -167,12 +177,12 @@ $('#scan-file').onchange = async e => {
   const file = e.target.files[0]; if (!file) return;
   e.target.value = '';
   const status = $('#scan-status');
-  const dataUrl = await downscale(file);
+  const dataUrl = await fitImage(file);
   status.hidden = false;
   const t0 = Date.now();
   const tick = setInterval(() => $('#scan-secs').textContent = Math.round((Date.now() - t0) / 1000) + 's', 1000);
   status.innerHTML = `<img src="${dataUrl}" alt=""><div><span class="spinner"></span>Reading receipt on the Mac… <span id="scan-secs" class="muted">0s</span></div>
-    <div class="muted">The first scan loads the model and can take a minute.</div>`;
+    <div class="muted">Usually under a minute; the first scan also loads the model.</div>`;
   try {
     const r = await api('POST', '/api/receipts/scan', { image: dataUrl });
     status.innerHTML = `<img src="${dataUrl}" alt=""><div><strong>${esc(r.merchant || 'Receipt')}</strong> · $${Number(r.total).toFixed(2)} · ${r.items.length} items
@@ -180,6 +190,7 @@ $('#scan-file').onchange = async e => {
     openExpense({
       title: 'Check the receipt', description: r.merchant || 'Groceries', amount: Number(r.total).toFixed(2),
       date: /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : today(), receipt: r.receipt, items: r.items,
+      subtotal: r.subtotal, tax: r.tax, warnings: r.warnings, transcript: r.transcript,
     });
   } catch (err) {
     status.innerHTML = `<p class="error">Couldn't read that receipt: ${esc(err.message)}</p>`;

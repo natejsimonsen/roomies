@@ -101,31 +101,64 @@ const RECEIPT_SCHEMA = {
     tax: { type: 'number' },
     total: { type: 'number' },
   },
-  required: ['merchant', 'date', 'items', 'total'],
+  required: ['merchant', 'date', 'items', 'subtotal', 'tax', 'total'],
 };
 
-async function scanReceipt(b64) {
+async function ollama(message, extra = {}) {
   const res = await fetch(`${OLLAMA}/api/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     signal: AbortSignal.timeout(180_000),
     body: JSON.stringify({
-      model: VISION_MODEL,
-      stream: false,
-      think: false,
-      format: RECEIPT_SCHEMA,
-      options: { temperature: 0 },
-      keep_alive: '15m',
-      messages: [{
-        role: 'user',
-        content: 'Read this store receipt. Extract the merchant name, the purchase date (YYYY-MM-DD), every line item with its final price in dollars (expand abbreviated item names into plain English where obvious), the subtotal, the tax, and the grand total actually charged. Use numbers, not strings, for prices. If something is unreadable, make your best guess.',
-        images: [b64],
-      }],
+      model: VISION_MODEL, stream: false, think: false, keep_alive: '15m',
+      options: { temperature: 0 }, messages: [{ role: 'user', ...message }], ...extra,
     }),
   });
   if (!res.ok) throw new Error(`Ollama ${res.status}: ${await res.text()}`);
-  const out = await res.json();
-  return JSON.parse(out.message.content);
+  return (await res.json()).message.content;
+}
+
+const round2 = n => Math.round(n * 100) / 100;
+
+// Two passes: the model reads digits far more accurately when it only has to
+// transcribe, and extracts fields more reliably from text than from pixels.
+async function scanReceipt(b64) {
+  const transcript = await ollama({
+    content: 'Transcribe this receipt exactly, line by line, keeping each price on the same line as its label. Output only the transcription.',
+    images: [b64],
+  });
+  const r = JSON.parse(await ollama({
+    content: `Here is a transcribed store receipt:\n\n${transcript}\n\n` +
+      'Extract: "merchant" (the store or business name), "date" (purchase date as YYYY-MM-DD, empty if absent), ' +
+      '"items" (every purchased line item with its line total in dollars; for quantity lines use the amount, not the unit price; ' +
+      'rewrite abbreviated names in plain English, e.g. "WHL MLK GAL" -> "Whole milk (gallon)"), ' +
+      '"subtotal" (the SUBTOTAL line), "tax" (sum of all tax lines), and "total" (the final amount charged, from the TOTAL line, not the subtotal). ' +
+      'Copy numbers exactly as they appear in the transcript.',
+  }, { format: RECEIPT_SCHEMA }));
+
+  // Receipts are printed in ALL CAPS; "Paper towels 6pk" reads better than "PAPER TOWELS 6PK".
+  const unshout = s => /[a-z]/.test(s) ? s : s.toLowerCase().replace(/^\w/, c => c.toUpperCase());
+  for (const i of r.items) i.name = unshout(String(i.name).trim());
+  if (r.merchant === r.merchant.toUpperCase()) r.merchant = r.merchant.toLowerCase().replace(/(^|[\s-])\w/g, c => c.toUpperCase());
+
+  // The extraction pass sometimes drops a date that's plainly in the transcript.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) {
+    const m = transcript.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
+    r.date = m ? `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : '';
+  }
+
+  // Don't trust the model's arithmetic: derive what we can and flag mismatches.
+  const itemSum = round2(r.items.reduce((a, i) => a + (Number(i.price) || 0), 0));
+  if (!(r.subtotal > 0)) r.subtotal = itemSum;
+  if (!(r.total > 0)) r.total = round2(r.subtotal + (r.tax || 0));
+  if (r.total >= r.subtotal) r.tax = round2(r.total - r.subtotal);
+  r.warnings = [];
+  if (Math.abs(itemSum - r.subtotal) > 0.011)
+    r.warnings.push(`Items add up to $${itemSum.toFixed(2)} but the subtotal reads $${r.subtotal.toFixed(2)}. Some line may be misread.`);
+  if (r.total < r.subtotal)
+    r.warnings.push(`Total ($${r.total.toFixed(2)}) is less than the subtotal ($${r.subtotal.toFixed(2)}). Check the total.`);
+  r.transcript = transcript;
+  return r;
 }
 
 // ---------- HTTP ----------
