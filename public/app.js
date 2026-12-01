@@ -89,17 +89,42 @@ function renderGroceries() {
   lastAdded = null;
 }
 
+const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+// What a charge means between the two of us: the non-payer owes their share to the payer.
+function charge(e) {
+  const debtor = S.people.find(p => p.id !== e.paid_by);
+  const owed = e.shares[debtor.id] ?? 0;
+  return { debtor, owed, mine: e.paid_by === me ? owed : -owed };
+}
+
+function chargeRow(e) {
+  const { debtor, owed, mine } = charge(e);
+  const paid = !!e.paid_at;
+  const who = e.paid_by === me ? `You charged ${esc(debtor.name)}` : `${esc(name(e.paid_by))} charged you`;
+  const sub = paid ? `${who} · paid ${fmtDay(e.paid_at.slice(0, 10))}` : `${who} · ${fmtDay(e.date)}`;
+  return `<div class="row expense ${paid ? 'paid' : ''}" data-id="${e.id}">
+    <span class="ico">${icon(e.recurring_id ? 'repeat' : e.receipt ? 'receipt' : 'wallet')}</span>
+    <div class="grow"><div class="name">${esc(e.description)}</div><div class="sub">${sub}</div></div>
+    <div class="amt"><span class="${paid ? '' : mine > 0 ? 'pos' : mine < 0 ? 'neg' : ''}">${owed ? (mine > 0 ? '+' : '−') + money(owed) : money(0)}</span>
+      <div class="sub">of ${money(e.amount_cents)}</div></div>
+    ${paid || !owed ? '' : `<button class="btn mark-paid" data-variant="outline" data-size="icon" aria-label="Mark ${esc(e.description)} paid" title="Mark paid">${icon('check')}</button>`}
+  </div>`;
+}
+
 function renderMoney() {
   const o = other();
   const mine = S.balances[me] ?? 0;
+  const unpaid = S.expenses.filter(e => !e.paid_at && charge(e).owed);
+  const paid = S.expenses.filter(e => e.paid_at || !charge(e).owed);
   $('#balance').innerHTML = mine === 0
     ? `<div class="label-sm">You and ${esc(o.name)} are</div><div class="big">All square</div>`
-    : mine > 0
-      ? `<div class="label-sm">${esc(o.name)} owes you</div><div class="big owed">${money(mine)}</div>`
-      : `<div class="label-sm">You owe ${esc(o.name)}</div><div class="big owe">${money(-mine)}</div>`;
-  $('#settle').disabled = mine === 0;
+    : `<div class="label-sm">${mine > 0 ? `${esc(o.name)} owes you` : `You owe ${esc(o.name)}`}</div>
+       <div class="big ${mine > 0 ? 'owed' : 'owe'}">${money(Math.abs(mine))}</div>
+       <div class="label-sm">${unpaid.length} unpaid charge${unpaid.length === 1 ? '' : 's'}</div>`;
+  $('#new-expense-label').textContent = `Charge ${o.name}`;
+  $('#settle').disabled = !unpaid.length;
 
-  const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   $('#recurring').hidden = !S.recurring.length;
   const monthly = S.recurring.reduce((a, r) => a + (r.frequency === 'monthly' ? r.amount_cents : Math.round(r.amount_cents * 52 / 12)), 0);
   $('#recurring-total').textContent = S.recurring.length ? `≈ ${money(monthly)}/mo` : '';
@@ -110,22 +135,11 @@ function renderMoney() {
       <div class="amt">${money(r.amount_cents)}<div class="sub">next ${fmtDay(r.next_date)}</div></div>
     </div>`).join('');
 
-  let month = '';
-  $('#expense-list').innerHTML = S.expenses.map(e => {
-    const m = new Date(e.date + 'T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    const head = m !== month ? `<div class="month">${(month = m)}</div>` : '';
-    const myShare = e.shares[me] ?? 0;
-    const effect = e.paid_by === me ? e.amount_cents - myShare : -myShare;
-    const sub = e.kind === 'settle'
-      ? `${esc(name(e.paid_by))} paid ${esc(name(Object.keys(e.shares)[0]))}`
-      : `${e.paid_by === me ? 'You' : esc(name(e.paid_by))} paid · ${new Date(e.date + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-    return head + `<div class="row expense" data-id="${e.id}">
-      <span class="ico">${icon(e.kind === 'settle' ? 'swap' : e.recurring_id ? 'repeat' : e.receipt ? 'receipt' : 'wallet')}</span>
-      <div class="grow"><div class="name">${esc(e.description)}</div><div class="sub">${sub}</div></div>
-      <div class="amt">${money(e.amount_cents)}
-        <div class="sub ${effect > 0 ? 'pos' : effect < 0 ? 'neg' : ''}">${effect === 0 ? '' : (effect > 0 ? '+' : '') + money(effect)}</div></div>
-    </div>`;
-  }).join('');
+  $('#unpaid-group').hidden = !unpaid.length;
+  $('#unpaid-count').textContent = unpaid.length;
+  $('#unpaid-list').innerHTML = unpaid.map(chargeRow).join('');
+  $('#paid-group').hidden = !paid.length;
+  $('#paid-list').innerHTML = paid.map(chargeRow).join('');
   $('#expense-empty').hidden = S.expenses.length > 0 || S.recurring.length > 0;
 }
 
@@ -192,14 +206,13 @@ function openExpense(prefill = {}) {
   form.description.value = prefill.description || '';
   form.amount.value = prefill.amount ?? '';
   form.date.value = prefill.date || today();
-  $('#paid-picker').innerHTML = pills('paid_by', S.people.map(p => [p.id, p.id === me ? `${p.name} (you)` : p.name]), me || S.people[0].id);
-  $('#split-picker').innerHTML = pills('split', [['even', 'Split evenly'], ...S.people.map(p => [p.id, `Just ${p.name}`]), ['custom', 'Custom']], 'even');
+  $('#paid-picker').innerHTML = pills('paid_by', S.people.map(p => [p.id, p.id === me ? 'You' : p.name]), me || S.people[0].id);
+  $('#split-picker').innerHTML = pills('split', [['even', 'Half'], ['all', 'All of it'], ['custom', 'Custom amount']], 'even');
+  $('#f-owe').hidden = true; $('#f-owe').value = '';
   $('#repeat-field').hidden = !!prefill.receipt;
   $('#repeat-picker').innerHTML = pills('repeat', [['once', 'Just once'], ['weekly', 'Every week'], ['monthly', 'Every month']], 'once');
   $('#repeat-hint').textContent = '';
-  $('#custom-shares').innerHTML = S.people.map(p => `<div class="field"><label class="label" for="share-${p.id}">${esc(p.name)}'s share</label>
-    <input id="share-${p.id}" class="input" type="number" step="0.01" min="0" inputmode="decimal" data-share="${p.id}"></div>`).join('');
-  $('#custom-shares').hidden = true;
+  chargeSummary();
 
   $('#expense-warnings').innerHTML = (prefill.receipt ? `<img class="receipt-thumb" src="/receipts/${prefill.receipt}" alt="Receipt">` : '')
     + (prefill.warnings || []).map(w => `<div class="warn">${icon('alert')}<span>${esc(w)}</span></div>`).join('');
@@ -221,29 +234,46 @@ function repeatHint() {
     : `every ${day.toLocaleDateString(undefined, { weekday: 'long' })}`;
   $('#repeat-hint').textContent = `Added automatically ${when}, starting ${day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. Stop it any time from Money.`;
 }
+// The form is framed as "who is charging whom how much"; this keeps that sentence live.
+function chargeTerms() {
+  const payer = Number(form.paid_by.value);
+  const debtor = S.people.find(p => p.id !== payer);
+  const total = Math.round(Number(form.amount.value || 0) * 100);
+  const mode = form.split.value;
+  const owed = mode === 'all' ? total : mode === 'custom' ? Math.round(Number($('#f-owe').value || 0) * 100) : Math.floor(total / 2);
+  return { payer, debtor, total, owed, mode };
+}
+function chargeSummary() {
+  const { payer, debtor, total, owed } = chargeTerms();
+  $('#owe-label').textContent = debtor.id === me ? 'You owe' : `${debtor.name} owes`;
+  $('#f-owe').placeholder = `How much ${debtor.id === me ? 'you owe' : debtor.name + ' owes'}`;
+  $('#charge-summary').innerHTML = !total ? '' : `<span>${payer === me ? `You're charging ${esc(debtor.name)}` : `${esc(name(payer))} is charging you`}</span>
+    <strong>${money(Math.min(owed, total))}</strong>`;
+}
+form.addEventListener('input', e => { if (['amount', 'f-owe'].includes(e.target.name || e.target.id)) chargeSummary(); });
 form.addEventListener('change', e => {
   if (e.target.name === 'repeat' || e.target.name === 'date') repeatHint();
-  if (e.target.name === 'split') $('#custom-shares').hidden = e.target.value !== 'custom';
-  if (e.target.name === 'amount' || e.target.name === 'split') {
-    const half = (Number(form.amount.value) / 2).toFixed(2);
-    $$('[data-share]').forEach(i => { if (!i.value) i.value = half; });
+  if (e.target.name === 'split') {
+    $('#f-owe').hidden = e.target.value !== 'custom';
+    if (e.target.value === 'custom') { $('#f-owe').value ||= (Number(form.amount.value || 0) / 2).toFixed(2); $('#f-owe').focus(); }
   }
+  chargeSummary();
 });
 $('#expense-save').onclick = async e => {
   e.preventDefault();
   if (!form.reportValidity()) return;
-  const split = form.split.value;
-  const shares = {};
-  $$('[data-share]').forEach(i => shares[i.dataset.share] = Number(i.value || 0));
+  const { payer, debtor, total, owed, mode } = chargeTerms();
+  if (owed > total) return $('#expense-error').textContent = `${debtor.id === me ? 'You' : debtor.name} can't owe more than the total.`;
   try {
     await act('POST', '/api/expenses', {
-      description: form.description.value, amount: form.amount.value, date: form.date.value,
-      paid_by: form.paid_by.value, split, shares: split === 'custom' ? shares : undefined,
+      description: form.description.value, amount: form.amount.value, date: form.date.value, paid_by: payer,
+      split: mode === 'even' ? 'even' : 'custom',
+      shares: mode === 'even' ? undefined : { [payer]: (total - owed) / 100, [debtor.id]: owed / 100 },
       receipt: draft.receipt, items: draft.items, repeat: form.repeat.value,
     });
     dlg.close();
     showTab('money');
-    toast(form.repeat.value === 'once' ? 'Expense saved' : 'Recurring expense set up');
+    toast(form.repeat.value === 'once' ? `Charged ${money(owed)}` : 'Recurring charge set up');
   } catch (err) { $('#expense-error').textContent = err.message; }
 };
 $('#new-expense').onclick = () => openExpense();
@@ -272,31 +302,43 @@ function confirmBox(title, sub, okLabel) {
 
 $('#settle').onclick = async () => {
   const mine = S.balances[me]; const o = other();
-  const [from, to] = mine < 0 ? [me, o.id] : [o.id, me];
-  const amt = (Math.abs(mine) / 100).toFixed(2);
-  if (!await confirmBox('Settle up?', `Record that ${from === me ? 'you' : name(from)} paid ${to === me ? 'you' : name(to)} $${amt}.`, `Record $${amt}`)) return;
-  await act('POST', '/api/expenses', { description: 'Settled up', amount: amt, paid_by: from, split: String(to), kind: 'settle' });
+  const n = S.expenses.filter(e => !e.paid_at && charge(e).owed).length;
+  const sub = mine === 0 ? `Clears ${n} charge${n === 1 ? '' : 's'} that cancel each other out.`
+    : `Do this once ${mine > 0 ? `${o.name} has paid you` : `you've paid ${o.name}`} ${money(Math.abs(mine))}. It clears ${n} charge${n === 1 ? '' : 's'}.`;
+  if (!await confirmBox('Mark everything paid?', sub, 'Mark all paid')) return;
+  await act('POST', '/api/expenses/settle-all');
   toast('All square');
 };
 
-$('#expense-list').onclick = e => {
+async function setPaid(x, paid) {
+  await act('PATCH', `/api/expenses/${x.id}`, { paid });
+  toast(paid ? `${x.description} marked paid` : `${x.description} is unpaid again`, () => act('PATCH', `/api/expenses/${x.id}`, { paid: !paid }));
+}
+
+$('#tab-money').addEventListener('click', e => {
   const row = e.target.closest('.expense'); if (!row) return;
   const x = S.expenses.find(x => x.id === Number(row.dataset.id));
+  if (e.target.closest('.mark-paid')) return setPaid(x, true);
+  const { debtor, owed } = charge(x);
   $('#detail-title').textContent = x.description;
-  $('#detail-sub').textContent = `${money(x.amount_cents)} · ${name(x.paid_by)} paid · ${new Date(x.date + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
+  $('#detail-sub').textContent = `${name(x.paid_by)} paid ${money(x.amount_cents)} · ${new Date(x.date + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
   $('#detail-body').innerHTML = (x.receipt ? `<a href="/receipts/${x.receipt}" target="_blank"><img class="receipt-thumb" src="/receipts/${x.receipt}" alt="Receipt"></a>` : '')
-    + `<div>${Object.entries(x.shares).map(([id, c]) => `<div class="kv"><span>${esc(name(id))}'s share</span><strong>${money(c)}</strong></div>`).join('')}</div>`
+    + `<div class="charge-summary ${x.paid_at ? 'is-paid' : ''}"><span>${debtor.id === me ? 'You owe' : `${esc(debtor.name)} owes`} ${x.paid_by === me ? 'you' : esc(name(x.paid_by))}</span>
+        <strong>${money(owed)}</strong><span class="state">${x.paid_at ? `Paid ${fmtDay(x.paid_at.slice(0, 10))}` : 'Unpaid'}</span></div>`
     + (x.items?.length ? `<details class="items"><summary>${x.items.length} items</summary><ul>${x.items.map(i =>
       `<li><span>${esc(i.name)}</span><span>$${Number(i.price).toFixed(2)}</span></li>`).join('')}</ul></details>` : '');
+  $('#detail-paid').innerHTML = x.paid_at ? 'Mark unpaid' : `${icon('check')}Mark paid`;
+  $('#detail-paid').hidden = !owed;
   const d = $('#detail-dialog');
   d.onclose = async () => {
+    if (d.returnValue === 'toggle-paid') return setPaid(x, !x.paid_at);
     if (d.returnValue !== 'delete') return;
     await act('DELETE', `/api/expenses/${x.id}`);
-    toast('Expense deleted');
+    toast('Charge deleted');
   };
   d.returnValue = '';
   d.showModal();
-};
+});
 
 // ---------- receipt scan ----------
 // Small images get upscaled (the model misreads digits below ~1200px); big phone photos get capped.

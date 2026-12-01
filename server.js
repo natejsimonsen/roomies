@@ -64,6 +64,11 @@ db.exec(`
 `);
 if (!db.prepare("SELECT 1 FROM pragma_table_info('expenses') WHERE name = 'recurring_id'").get())
   db.exec('ALTER TABLE expenses ADD COLUMN recurring_id INTEGER');
+// A charge stays outstanding until someone marks it paid; only outstanding charges count toward the balance.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('expenses') WHERE name = 'paid_at'").get()) {
+  db.exec('ALTER TABLE expenses ADD COLUMN paid_at TEXT');
+  db.exec("UPDATE expenses SET paid_at = created_at WHERE kind = 'settle'"); // old-style settlements
+}
 // Who wants the item: a person id, or NULL for "both of us".
 if (!db.prepare("SELECT 1 FROM pragma_table_info('groceries') WHERE name = 'for_person'").get())
   db.exec('ALTER TABLE groceries ADD COLUMN for_person INTEGER REFERENCES people(id)');
@@ -82,7 +87,7 @@ const people = () => db.prepare('SELECT id, name FROM people ORDER BY id').all()
 function balances() {
   const ps = people();
   const net = Object.fromEntries(ps.map(p => [p.id, 0])); // + means others owe them
-  for (const e of db.prepare('SELECT amount_cents, paid_by, shares FROM expenses').all()) {
+  for (const e of db.prepare('SELECT amount_cents, paid_by, shares FROM expenses WHERE paid_at IS NULL').all()) {
     net[e.paid_by] += e.amount_cents;
     for (const [pid, cents] of Object.entries(JSON.parse(e.shares))) net[pid] -= cents;
   }
@@ -144,7 +149,7 @@ function state() {
     version,
     people: people(),
     balances: balances(),
-    expenses: db.prepare('SELECT * FROM expenses ORDER BY date DESC, id DESC LIMIT 200').all()
+    expenses: db.prepare('SELECT * FROM expenses ORDER BY paid_at IS NOT NULL, date DESC, id DESC LIMIT 300').all()
       .map(e => ({ ...e, shares: JSON.parse(e.shares), items: e.items ? JSON.parse(e.items) : null })),
     groceries: db.prepare(`SELECT * FROM groceries
       WHERE done = 0 OR done_at > datetime('now', '-2 days')
@@ -287,6 +292,15 @@ const routes = {
   // Stopping a recurring bill keeps the expenses it already created.
   'DELETE /api/recurring/:id': ({ id }) => { db.prepare('DELETE FROM recurring WHERE id = ?').run(id); bump(); },
 
+  'PATCH /api/expenses/:id': ({ id, body }) => {
+    db.prepare("UPDATE expenses SET paid_at = CASE WHEN ? THEN datetime('now') END WHERE id = ?").run(body.paid ? 1 : 0, id);
+    bump();
+  },
+  // Reconcile: everything outstanding is now paid.
+  'POST /api/expenses/settle-all': () => {
+    db.prepare("UPDATE expenses SET paid_at = datetime('now') WHERE paid_at IS NULL").run();
+    bump();
+  },
   'DELETE /api/expenses/:id': ({ id }) => { db.prepare('DELETE FROM expenses WHERE id = ?').run(id); bump(); },
 
   'POST /api/groceries': ({ body }) => {
@@ -320,7 +334,10 @@ const routes = {
     const file = `${new Date().toISOString().slice(0, 10)}-${crypto.randomBytes(4).toString('hex')}.jpg`;
     fs.writeFileSync(path.join(RECEIPTS, file), Buffer.from(b64, 'base64'));
     const t = Date.now();
-    const result = await scanReceipt(b64);
+    // Test hook for UI captures: a canned result instead of a minute on the model.
+    const result = process.env.SCAN_FIXTURE
+      ? await new Promise(r => setTimeout(() => r(JSON.parse(fs.readFileSync(process.env.SCAN_FIXTURE, 'utf8'))), 4000))
+      : await scanReceipt(b64);
     console.log(`scanned ${file} in ${((Date.now() - t) / 1000).toFixed(1)}s: ${result.merchant} $${result.total}`);
     return { receipt: file, seconds: (Date.now() - t) / 1000, ...result };
   },
