@@ -49,6 +49,21 @@ db.exec(`
   );
   INSERT OR IGNORE INTO notes (id) VALUES (1);
 `);
+db.exec(`
+  CREATE TABLE IF NOT EXISTS recurring (
+    id INTEGER PRIMARY KEY,
+    description TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    paid_by INTEGER NOT NULL REFERENCES people(id),
+    shares TEXT NOT NULL,
+    frequency TEXT NOT NULL, -- 'weekly' | 'monthly'
+    day INTEGER NOT NULL,    -- day of month the bill lands on (monthly)
+    next_date TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+if (!db.prepare("SELECT 1 FROM pragma_table_info('expenses') WHERE name = 'recurring_id'").get())
+  db.exec('ALTER TABLE expenses ADD COLUMN recurring_id INTEGER');
 // Who wants the item: a person id, or NULL for "both of us".
 if (!db.prepare("SELECT 1 FROM pragma_table_info('groceries') WHERE name = 'for_person'").get())
   db.exec('ALTER TABLE groceries ADD COLUMN for_person INTEGER REFERENCES people(id)');
@@ -80,7 +95,51 @@ function evenShares(amount, ids) {
   return Object.fromEntries(ids.map(id => [id, base + (rem-- > 0 ? 1 : 0)]));
 }
 
+const localDate = (d = new Date()) => d.toLocaleDateString('en-CA');
+
+function advance(dateStr, frequency, day) {
+  const d = new Date(dateStr + 'T12:00');
+  if (frequency === 'weekly') { d.setDate(d.getDate() + 7); return localDate(d); }
+  // Monthly: keep the original day, clamped for short months (31st -> Feb 28th -> Mar 31st).
+  const y = d.getFullYear(), m = d.getMonth() + 1;
+  const last = new Date(y, m + 1, 0).getDate();
+  return localDate(new Date(y, m, Math.min(day, last), 12));
+}
+
+// Turn every recurring bill that has come due into a real expense.
+function materializeRecurring() {
+  const today = localDate();
+  const due = db.prepare('SELECT * FROM recurring WHERE next_date <= ?').all(today);
+  if (!due.length) return;
+  const ins = db.prepare(`INSERT INTO expenses (description, amount_cents, paid_by, shares, date, recurring_id)
+    VALUES (?, ?, ?, ?, ?, ?)`);
+  const upd = db.prepare('UPDATE recurring SET next_date = ? WHERE id = ?');
+  for (const r of due) {
+    let next = r.next_date;
+    while (next <= today) {
+      ins.run(r.description, r.amount_cents, r.paid_by, r.shares, next, r.id);
+      next = advance(next, r.frequency, r.day);
+    }
+    upd.run(next, r.id);
+  }
+  bump();
+}
+materializeRecurring();
+setInterval(materializeRecurring, 60 * 60 * 1000);
+
+function sharesFor(body, amount) {
+  if (body.split === 'custom' && body.shares) {
+    const shares = Object.fromEntries(Object.entries(body.shares).map(([k, v]) => [k, cents(v)]));
+    const sum = Object.values(shares).reduce((a, b) => a + b, 0);
+    if (sum !== amount) throw Object.assign(new Error(`Shares add up to $${(sum / 100).toFixed(2)}, not $${(amount / 100).toFixed(2)}`), { code: 400 });
+    return shares;
+  }
+  if (body.split && body.split !== 'even') return { [body.split]: amount }; // entirely for one person
+  return evenShares(amount, people().map(p => p.id));
+}
+
 function state() {
+  materializeRecurring();
   return {
     version,
     people: people(),
@@ -91,6 +150,7 @@ function state() {
       WHERE done = 0 OR done_at > datetime('now', '-2 days')
       ORDER BY done, id DESC`).all(),
     notes: db.prepare('SELECT body, updated_by, updated_at FROM notes WHERE id = 1').get(),
+    recurring: db.prepare('SELECT * FROM recurring ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
     model: VISION_MODEL,
   };
 }
@@ -122,7 +182,8 @@ async function ollama(message, extra = {}) {
     headers: { 'content-type': 'application/json' },
     signal: AbortSignal.timeout(180_000),
     body: JSON.stringify({
-      model: VISION_MODEL, stream: false, think: false, keep_alive: '15m',
+      recurring: db.prepare('SELECT * FROM recurring ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
+    model: VISION_MODEL, stream: false, think: false, keep_alive: '15m',
       options: { temperature: 0 }, messages: [{ role: 'user', ...message }], ...extra,
     }),
   });
@@ -203,26 +264,28 @@ const routes = {
 
   'POST /api/expenses': ({ body }) => {
     const amount = cents(body.amount);
-    if (!body.description?.trim() || !(amount > 0)) throw Object.assign(new Error('description and amount required'), { code: 400 });
-    const ids = people().map(p => p.id);
-    let shares;
-    if (body.split === 'custom' && body.shares) {
-      shares = Object.fromEntries(Object.entries(body.shares).map(([k, v]) => [k, cents(v)]));
-      const sum = Object.values(shares).reduce((a, b) => a + b, 0);
-      if (sum !== amount) throw Object.assign(new Error(`shares add up to ${sum / 100}, not ${amount / 100}`), { code: 400 });
-    } else if (body.split && body.split !== 'even') {
-      shares = { [body.split]: amount }; // entirely for one person
-    } else {
-      shares = evenShares(amount, ids);
+    if (!body.description?.trim() || !(amount > 0)) throw Object.assign(new Error('Description and amount are required'), { code: 400 });
+    const shares = sharesFor(body, amount);
+    const date = body.date || localDate();
+    if (body.repeat === 'weekly' || body.repeat === 'monthly') {
+      // The rule creates this expense (and future ones) itself when each date comes due.
+      db.prepare(`INSERT INTO recurring (description, amount_cents, paid_by, shares, frequency, day, next_date)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(body.description.trim(), amount, Number(body.paid_by), JSON.stringify(shares),
+        body.repeat, Number(date.slice(8, 10)), date);
+      materializeRecurring();
+      bump();
+      return;
     }
     db.prepare(`INSERT INTO expenses (description, amount_cents, paid_by, shares, kind, date, receipt, items)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
       body.description.trim(), amount, Number(body.paid_by), JSON.stringify(shares),
-      body.kind === 'settle' ? 'settle' : 'expense',
-      body.date || new Date().toISOString().slice(0, 10),
+      body.kind === 'settle' ? 'settle' : 'expense', date,
       body.receipt || null, body.items ? JSON.stringify(body.items) : null);
     bump();
   },
+
+  // Stopping a recurring bill keeps the expenses it already created.
+  'DELETE /api/recurring/:id': ({ id }) => { db.prepare('DELETE FROM recurring WHERE id = ?').run(id); bump(); },
 
   'DELETE /api/expenses/:id': ({ id }) => { db.prepare('DELETE FROM expenses WHERE id = ?').run(id); bump(); },
 

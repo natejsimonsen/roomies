@@ -1,8 +1,9 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = c => (c < 0 ? '−' : '') + '$' + (Math.abs(c) / 100).toFixed(2);
+const money = c => (c < 0 ? '−' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('en-CA');
+const ord = n => n + ((n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'));
 const icon = id => `<svg class="i"><use href="#i-${id}"/></svg>`;
 const store = {
   get: k => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -98,6 +99,17 @@ function renderMoney() {
       : `<div class="label-sm">You owe ${esc(o.name)}</div><div class="big owe">${money(-mine)}</div>`;
   $('#settle').disabled = mine === 0;
 
+  const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  $('#recurring').hidden = !S.recurring.length;
+  const monthly = S.recurring.reduce((a, r) => a + (r.frequency === 'monthly' ? r.amount_cents : Math.round(r.amount_cents * 52 / 12)), 0);
+  $('#recurring-total').textContent = S.recurring.length ? `≈ ${money(monthly)}/mo` : '';
+  $('#recurring-list').innerHTML = S.recurring.map(r => `<div class="row recurring-row" data-id="${r.id}">
+      <span class="ico">${icon('repeat')}</span>
+      <div class="grow"><div class="name">${esc(r.description)}</div>
+        <div class="sub">${r.frequency === 'monthly' ? `Monthly, ${ord(r.day)}` : `Weekly, ${new Date(r.next_date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })}`} · ${r.paid_by === me ? 'you pay' : esc(name(r.paid_by)) + ' pays'}</div></div>
+      <div class="amt">${money(r.amount_cents)}<div class="sub">next ${fmtDay(r.next_date)}</div></div>
+    </div>`).join('');
+
   let month = '';
   $('#expense-list').innerHTML = S.expenses.map(e => {
     const m = new Date(e.date + 'T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -108,13 +120,13 @@ function renderMoney() {
       ? `${esc(name(e.paid_by))} paid ${esc(name(Object.keys(e.shares)[0]))}`
       : `${e.paid_by === me ? 'You' : esc(name(e.paid_by))} paid · ${new Date(e.date + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
     return head + `<div class="row expense" data-id="${e.id}">
-      <span class="ico">${icon(e.kind === 'settle' ? 'swap' : e.receipt ? 'receipt' : 'wallet')}</span>
+      <span class="ico">${icon(e.kind === 'settle' ? 'swap' : e.recurring_id ? 'repeat' : e.receipt ? 'receipt' : 'wallet')}</span>
       <div class="grow"><div class="name">${esc(e.description)}</div><div class="sub">${sub}</div></div>
       <div class="amt">${money(e.amount_cents)}
         <div class="sub ${effect > 0 ? 'pos' : effect < 0 ? 'neg' : ''}">${effect === 0 ? '' : (effect > 0 ? '+' : '') + money(effect)}</div></div>
     </div>`;
   }).join('');
-  $('#expense-empty').hidden = S.expenses.length > 0;
+  $('#expense-empty').hidden = S.expenses.length > 0 || S.recurring.length > 0;
 }
 
 function renderNotes() {
@@ -182,6 +194,9 @@ function openExpense(prefill = {}) {
   form.date.value = prefill.date || today();
   $('#paid-picker').innerHTML = pills('paid_by', S.people.map(p => [p.id, p.id === me ? `${p.name} (you)` : p.name]), me || S.people[0].id);
   $('#split-picker').innerHTML = pills('split', [['even', 'Split evenly'], ...S.people.map(p => [p.id, `Just ${p.name}`]), ['custom', 'Custom']], 'even');
+  $('#repeat-field').hidden = !!prefill.receipt;
+  $('#repeat-picker').innerHTML = pills('repeat', [['once', 'Just once'], ['weekly', 'Every week'], ['monthly', 'Every month']], 'once');
+  $('#repeat-hint').textContent = '';
   $('#custom-shares').innerHTML = S.people.map(p => `<div class="field"><label class="label" for="share-${p.id}">${esc(p.name)}'s share</label>
     <input id="share-${p.id}" class="input" type="number" step="0.01" min="0" inputmode="decimal" data-share="${p.id}"></div>`).join('');
   $('#custom-shares').hidden = true;
@@ -198,7 +213,16 @@ function openExpense(prefill = {}) {
     + (prefill.transcript ? `<li class="sum"><details><summary>What the model read</summary><pre>${esc(prefill.transcript)}</pre></details></li>` : '');
   dlg.showModal();
 }
+function repeatHint() {
+  const r = form.repeat.value, d = form.date.value;
+  if (r === 'once' || !d) return $('#repeat-hint').textContent = '';
+  const day = new Date(d + 'T12:00');
+  const when = r === 'monthly' ? `on the ${ord(day.getDate())} of every month`
+    : `every ${day.toLocaleDateString(undefined, { weekday: 'long' })}`;
+  $('#repeat-hint').textContent = `Added automatically ${when}, starting ${day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. Stop it any time from Money.`;
+}
 form.addEventListener('change', e => {
+  if (e.target.name === 'repeat' || e.target.name === 'date') repeatHint();
   if (e.target.name === 'split') $('#custom-shares').hidden = e.target.value !== 'custom';
   if (e.target.name === 'amount' || e.target.name === 'split') {
     const half = (Number(form.amount.value) / 2).toFixed(2);
@@ -215,14 +239,22 @@ $('#expense-save').onclick = async e => {
     await act('POST', '/api/expenses', {
       description: form.description.value, amount: form.amount.value, date: form.date.value,
       paid_by: form.paid_by.value, split, shares: split === 'custom' ? shares : undefined,
-      receipt: draft.receipt, items: draft.items,
+      receipt: draft.receipt, items: draft.items, repeat: form.repeat.value,
     });
     dlg.close();
     showTab('money');
-    toast('Expense saved');
+    toast(form.repeat.value === 'once' ? 'Expense saved' : 'Recurring expense set up');
   } catch (err) { $('#expense-error').textContent = err.message; }
 };
 $('#new-expense').onclick = () => openExpense();
+$('#manual-entry').onclick = () => openExpense();
+$('#recurring-list').onclick = async e => {
+  const row = e.target.closest('.recurring-row'); if (!row) return;
+  const r = S.recurring.find(x => x.id === Number(row.dataset.id));
+  if (!await confirmBox(`Stop "${r.description}"?`, 'No new charges will be added. Past ones stay in the history.', 'Stop repeating')) return;
+  await act('DELETE', `/api/recurring/${r.id}`);
+  toast('Stopped');
+};
 
 // ---------- confirm / detail ----------
 function confirmBox(title, sub, okLabel) {
