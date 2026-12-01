@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Roomies</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Roomies</h1>
+  <button id="who" class="chip" title="Switch who you are"></button>
+</header>
+
+<main>
+  <!-- Groceries -->
+  <section id="tab-groceries" class="tab active">
+    <form id="grocery-form" class="add-row">
+      <input id="grocery-input" placeholder="Add items (comma-separated)" autocomplete="off" enterkeyhint="done">
+      <button class="primary">Add</button>
+    </form>
+    <ul id="grocery-list" class="list"></ul>
+    <p id="grocery-empty" class="empty">Nothing on the list.</p>
+    <button id="clear-done" class="ghost small" hidden>Clear checked items</button>
+  </section>
+
+  <!-- Money -->
+  <section id="tab-money" class="tab">
+    <div id="balance-card" class="card balance"></div>
+    <div class="actions">
+      <button id="new-expense" class="primary">+ Expense</button>
+      <button id="settle" class="ghost">Settle up</button>
+    </div>
+    <ul id="expense-list" class="list expenses"></ul>
+    <p id="expense-empty" class="empty">No expenses yet.</p>
+  </section>
+
+  <!-- Scan -->
+  <section id="tab-scan" class="tab">
+    <label class="scan-drop" id="scan-drop">
+      <input type="file" id="scan-file" accept="image/*" capture="environment" hidden>
+      <span class="scan-icon">📷</span>
+      <strong>Take a photo of a receipt</strong>
+      <span class="muted">Read by <span id="model-name"></span> on the Mac. Nothing leaves your network.</span>
+    </label>
+    <div id="scan-status" class="card" hidden></div>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="groceries" class="active"><span>🛒</span>List</button>
+  <button data-tab="scan"><span>📷</span>Scan</button>
+  <button data-tab="money"><span>💸</span>Money</button>
+</nav>
+
+<!-- Expense editor -->
+<dialog id="expense-dialog">
+  <form id="expense-form" method="dialog">
+    <h2 id="expense-title">New expense</h2>
+    <img id="expense-receipt" class="receipt-thumb" hidden alt="">
+    <label>What for<input name="description" required autocomplete="off"></label>
+    <div class="row">
+      <label>Amount<input name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
+      <label>Date<input name="date" type="date" required></label>
+    </div>
+    <label>Paid by<select name="paid_by"></select></label>
+    <fieldset>
+      <legend>Split</legend>
+      <div id="split-options" class="seg"></div>
+      <div id="custom-shares" hidden></div>
+    </fieldset>
+    <details id="expense-items" hidden>
+      <summary></summary>
+      <ul class="items"></ul>
+    </details>
+    <p id="expense-error" class="error"></p>
+    <div class="actions">
+      <button value="cancel" formnovalidate class="ghost">Cancel</button>
+      <button id="expense-save" value="save" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Who are you -->
+<dialog id="who-dialog">
+  <form method="dialog">
+    <h2>Who's using this phone?</h2>
+    <div id="who-options" class="stack"></div>
+    <details>
+      <summary>Rename people</summary>
+      <div id="rename" class="stack"></div>
+      <button id="rename-save" class="ghost small" value="rename">Save names</button>
+    </details>
+  </form>
+</dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>

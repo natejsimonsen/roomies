@@ -1,0 +1,5 @@
+{
+  "name": "roomies",
+  "private": true,
+  "scripts": { "start": "node --disable-warning=ExperimentalWarning server.js" }
+}
