@@ -6,10 +6,11 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT || 3456);
-const HOST = process.env.HOST || '0.0.0.0';
+// Localhost only: phones reach it through `tailscale serve` (HTTPS, tailnet-only).
+const HOST = process.env.HOST || '127.0.0.1';
 const OLLAMA = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 const VISION_MODEL = process.env.VISION_MODEL || 'gemma4:12b';
-const DATA = path.join(__dirname, 'data');
+const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const RECEIPTS = path.join(DATA, 'receipts');
 const PUBLIC = path.join(__dirname, 'public');
 fs.mkdirSync(RECEIPTS, { recursive: true });
@@ -40,7 +41,17 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     done_at TEXT
   );
+  CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER REFERENCES people(id),
+    updated_at TEXT
+  );
+  INSERT OR IGNORE INTO notes (id) VALUES (1);
 `);
+// Who wants the item: a person id, or NULL for "both of us".
+if (!db.prepare("SELECT 1 FROM pragma_table_info('groceries') WHERE name = 'for_person'").get())
+  db.exec('ALTER TABLE groceries ADD COLUMN for_person INTEGER REFERENCES people(id)');
 if (db.prepare('SELECT COUNT(*) n FROM people').get().n === 0) {
   const ins = db.prepare('INSERT INTO people (id, name) VALUES (?, ?)');
   ins.run(1, 'Nate');
@@ -79,6 +90,7 @@ function state() {
     groceries: db.prepare(`SELECT * FROM groceries
       WHERE done = 0 OR done_at > datetime('now', '-2 days')
       ORDER BY done, id DESC`).all(),
+    notes: db.prepare('SELECT body, updated_by, updated_at FROM notes WHERE id = 1').get(),
     model: VISION_MODEL,
   };
 }
@@ -163,7 +175,7 @@ async function scanReceipt(b64) {
 
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+  '.svg': 'image/svg+xml', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 function send(res, code, body, type = 'application/json') {
   res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
@@ -216,14 +228,25 @@ const routes = {
 
   'POST /api/groceries': ({ body }) => {
     const names = String(body.name || '').split(/\n|,/).map(s => s.trim()).filter(Boolean);
-    const ins = db.prepare('INSERT INTO groceries (name, added_by) VALUES (?, ?)');
-    for (const n of names) ins.run(n, body.added_by ?? null);
+    const ins = db.prepare('INSERT INTO groceries (name, added_by, for_person) VALUES (?, ?, ?)');
+    for (const n of names) ins.run(n, body.added_by ?? null, body.for_person ?? null);
     bump();
   },
   'PATCH /api/groceries/:id': ({ id, body }) => {
+    if ('for_person' in body) {
+      db.prepare('UPDATE groceries SET for_person = ? WHERE id = ?').run(body.for_person ?? null, id);
+      bump();
+      return;
+    }
     db.prepare(`UPDATE groceries SET done = ?, done_at = CASE WHEN ? THEN datetime('now') END WHERE id = ?`)
       .run(body.done ? 1 : 0, body.done ? 1 : 0, id);
     bump();
+  },
+  'PUT /api/notes': ({ body }) => {
+    db.prepare("UPDATE notes SET body = ?, updated_by = ?, updated_at = datetime('now') WHERE id = 1")
+      .run(String(body.body ?? ''), body.updated_by ?? null);
+    bump();
+    return { version };
   },
   'DELETE /api/groceries/:id': ({ id }) => { db.prepare('DELETE FROM groceries WHERE id = ?').run(id); bump(); },
   'POST /api/groceries/clear-done': () => { db.prepare('DELETE FROM groceries WHERE done = 1').run(); bump(); },
@@ -272,8 +295,4 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  const nets = Object.values(require('node:os').networkInterfaces()).flat()
-    .filter(i => i.family === 'IPv4' && !i.internal).map(i => `http://${i.address}:${PORT}`);
-  console.log(`Roomies on http://localhost:${PORT}  ${nets.join('  ')}  (vision: ${VISION_MODEL})`);
-});
+server.listen(PORT, HOST, () => console.log(`Roomies on http://${HOST}:${PORT} (vision: ${VISION_MODEL})`));

@@ -3,100 +3,159 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1f6f5c">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Roomies">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="icon" href="/icons/icon-192.png">
 <title>Roomies</title>
+<script>
+  // Basecoat (shadcn) switches themes with a .dark class.
+  const mq = matchMedia('(prefers-color-scheme: dark)');
+  const theme = () => document.documentElement.classList.toggle('dark', mq.matches);
+  theme(); mq.addEventListener('change', theme);
+</script>
+<link rel="stylesheet" href="/vendor/basecoat.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
-  <h1>Roomies</h1>
-  <button id="who" class="chip" title="Switch who you are"></button>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"/><path d="M15 3v6h6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
+    <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+  </defs>
+</svg>
+
+<header class="top">
+  <h1 id="title">List</h1>
 </header>
 
 <main>
-  <!-- Groceries -->
-  <section id="tab-groceries" class="tab active">
-    <form id="grocery-form" class="add-row">
-      <input id="grocery-input" placeholder="Add items (comma-separated)" autocomplete="off" enterkeyhint="done">
-      <button class="primary">Add</button>
+  <!-- List -->
+  <section id="tab-list" class="tab">
+    <form id="grocery-form" class="add">
+      <div class="add-row">
+        <input id="grocery-input" class="input" placeholder="Add an item…" autocomplete="off" enterkeyhint="done" aria-label="Item">
+        <button class="btn" data-size="icon" aria-label="Add"><svg class="i"><use href="#i-plus"/></svg></button>
+      </div>
+      <div id="for-picker" class="pills" role="radiogroup" aria-label="Who wants it"></div>
     </form>
-    <ul id="grocery-list" class="list"></ul>
-    <p id="grocery-empty" class="empty">Nothing on the list.</p>
-    <button id="clear-done" class="ghost small" hidden>Clear checked items</button>
+    <div id="grocery-groups"></div>
+    <div id="grocery-empty" class="empty-state" hidden>
+      <svg class="i lg"><use href="#i-cart"/></svg>
+      <h3>The list is empty</h3>
+      <p>Add what you need and it shows up on both phones.</p>
+    </div>
   </section>
 
   <!-- Money -->
   <section id="tab-money" class="tab">
-    <div id="balance-card" class="card balance"></div>
-    <div class="actions">
-      <button id="new-expense" class="primary">+ Expense</button>
-      <button id="settle" class="ghost">Settle up</button>
+    <div id="balance" class="card balance"></div>
+    <div class="row2">
+      <button id="new-expense" class="btn"><svg class="i"><use href="#i-plus"/></svg>Expense</button>
+      <button id="settle" class="btn" data-variant="outline"><svg class="i"><use href="#i-swap"/></svg>Settle up</button>
     </div>
-    <ul id="expense-list" class="list expenses"></ul>
-    <p id="expense-empty" class="empty">No expenses yet.</p>
+    <div id="expense-list" class="list"></div>
+    <div id="expense-empty" class="empty-state" hidden>
+      <svg class="i lg"><use href="#i-wallet"/></svg>
+      <h3>No expenses yet</h3>
+      <p>Scan a receipt or add one by hand.</p>
+    </div>
   </section>
 
   <!-- Scan -->
   <section id="tab-scan" class="tab">
-    <label class="scan-drop" id="scan-drop">
-      <input type="file" id="scan-file" accept="image/*" capture="environment" hidden>
-      <span class="scan-icon">📷</span>
-      <strong>Take a photo of a receipt</strong>
-      <span class="muted">Read by <span id="model-name"></span> on the Mac. Nothing leaves your network.</span>
+    <label class="scan" id="scan-drop">
+      <input type="file" id="scan-file" accept="image/*" hidden>
+      <span class="scan-ring"><svg class="i lg"><use href="#i-camera"/></svg></span>
+      <strong>Scan a receipt</strong>
+      <span class="muted">Take a photo or pick one from your library.<br>It's read on the Mac. Nothing leaves your network.</span>
     </label>
-    <div id="scan-status" class="card" hidden></div>
+    <div id="scan-status" class="card scan-status" hidden></div>
+  </section>
+
+  <!-- Notes -->
+  <section id="tab-notes" class="tab">
+    <textarea id="notes" class="textarea notes" placeholder="Wifi password, chore rotation, landlord's number…"></textarea>
+    <p id="notes-meta" class="muted small"></p>
   </section>
 </main>
 
-<nav>
-  <button data-tab="groceries" class="active"><span>🛒</span>List</button>
-  <button data-tab="scan"><span>📷</span>Scan</button>
-  <button data-tab="money"><span>💸</span>Money</button>
+<nav class="tabbar">
+  <button data-tab="list"><svg class="i"><use href="#i-cart"/></svg><span>List</span></button>
+  <button data-tab="money"><svg class="i"><use href="#i-wallet"/></svg><span>Money</span></button>
+  <button data-tab="scan" class="scan-tab" aria-label="Scan"><svg class="i"><use href="#i-camera"/></svg></button>
+  <button data-tab="notes"><svg class="i"><use href="#i-note"/></svg><span>Notes</span></button>
+  <button id="who" aria-label="Switch person"><span class="avatar-btn"></span><span id="who-name">You</span></button>
 </nav>
 
 <!-- Expense editor -->
-<dialog id="expense-dialog">
+<dialog id="expense-dialog" class="dialog" aria-labelledby="expense-title">
   <form id="expense-form" method="dialog">
-    <h2 id="expense-title">New expense</h2>
-    <img id="expense-receipt" class="receipt-thumb" hidden alt="">
-    <div id="expense-warnings" class="warnings"></div>
-    <label>What for<input name="description" required autocomplete="off"></label>
-    <div class="row">
-      <label>Amount<input name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
-      <label>Date<input name="date" type="date" required></label>
-    </div>
-    <label>Paid by<select name="paid_by"></select></label>
-    <fieldset>
-      <legend>Split</legend>
-      <div id="split-options" class="seg"></div>
-      <div id="custom-shares" hidden></div>
-    </fieldset>
-    <details id="expense-items" hidden>
-      <summary></summary>
-      <ul class="items"></ul>
-    </details>
-    <p id="expense-error" class="error"></p>
-    <div class="actions">
-      <button value="cancel" formnovalidate class="ghost">Cancel</button>
-      <button id="expense-save" value="save" class="primary">Save</button>
-    </div>
+    <header>
+      <h2 id="expense-title">New expense</h2>
+      <p id="expense-sub"></p>
+    </header>
+    <section>
+      <div id="expense-warnings"></div>
+      <div class="field"><label class="label" for="f-desc">What for</label><input id="f-desc" name="description" class="input" required autocomplete="off"></div>
+      <div class="row2">
+        <div class="field"><label class="label" for="f-amt">Amount</label><input id="f-amt" name="amount" class="input" type="number" step="0.01" min="0.01" inputmode="decimal" required></div>
+        <div class="field"><label class="label" for="f-date">Date</label><input id="f-date" name="date" class="input" type="date" required></div>
+      </div>
+      <div class="field"><span class="label">Paid by</span><div id="paid-picker" class="pills"></div></div>
+      <div class="field"><span class="label">Split</span><div id="split-picker" class="pills"></div></div>
+      <div id="custom-shares" class="row2" hidden></div>
+      <details id="expense-items" class="items" hidden>
+        <summary></summary>
+        <ul></ul>
+      </details>
+      <p id="expense-error" class="error"></p>
+    </section>
+    <footer>
+      <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
+      <button id="expense-save" value="save" class="btn">Save</button>
+    </footer>
   </form>
 </dialog>
 
-<!-- Who are you -->
-<dialog id="who-dialog">
+<!-- Expense detail -->
+<dialog id="detail-dialog" class="dialog" aria-labelledby="detail-title">
   <form method="dialog">
-    <h2>Who's using this phone?</h2>
-    <div id="who-options" class="stack"></div>
-    <details>
-      <summary>Rename people</summary>
-      <div id="rename" class="stack"></div>
-      <button id="rename-save" class="ghost small" value="rename">Save names</button>
-    </details>
+    <header><h2 id="detail-title"></h2><p id="detail-sub"></p></header>
+    <section id="detail-body"></section>
+    <footer>
+      <button value="delete" class="btn" data-variant="ghost" style="color:var(--destructive)"><svg class="i"><use href="#i-trash"/></svg>Delete</button>
+      <button value="close" class="btn">Done</button>
+    </footer>
   </form>
 </dialog>
+
+<!-- Setup / who are you -->
+<dialog id="who-dialog" class="dialog" aria-labelledby="who-title">
+  <form id="who-form" method="dialog">
+    <header><h2 id="who-title"></h2><p id="who-sub"></p></header>
+    <section id="who-body"></section>
+    <footer id="who-footer"></footer>
+  </form>
+</dialog>
+
+<div id="toast" class="toast-lite" role="status" aria-live="polite"></div>
 
 <script src="/app.js"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
 </body>
 </html>
