@@ -1,0 +1,89 @@
+# AGENTS.md
+
+Notes for coding agents working on Roomies. Read the README first for what the
+app does.
+
+## Shape of the code
+
+- `server.js` is the whole backend: schema and migrations at the top, then
+  helpers, then `routes` (a `'METHOD /path/:id'` map), then the HTTP server.
+  Every write route returns the full `state()`; the client replaces its copy.
+- `public/` is served as-is. No bundler, no framework, no npm runtime
+  dependencies. Scripts are classic `<script>` tags that share one global
+  scope, loaded in order: `app.js`, then `games.js`, then `history.js`. The
+  later files use helpers from `app.js` (`$`, `api`, `act`, `who`, `toast`...)
+  and `history.js` uses `dayStr`/`daysAgo` from `games.js`.
+- Screens are `<section id="tab-NAME" class="tab">` switched by `showTab()`.
+  Games and History aren't in the tab bar; `MODE_HOME` in `app.js` says where
+  their Done button goes back to.
+- Each feature has its own CSS file on top of `style.css` (tokens, shared
+  components): `form.css`, `desktop.css`, `games.css`, `history.css`.
+
+## Rules
+
+- **Never hard-delete.** Every user-facing table has `deleted_at`. Deletes go
+  through `softDelete(actor, table, id)`; every read of live data filters
+  `deleted_at IS NULL`. A new table that users can delete from needs the
+  column, an entry in `SECTION`/`NOUN`/`DESCRIBE`, and the filter on its reads.
+- **Log every write.** Routes receive `actor` (from the `x-person` header the
+  client sends) and record the change with `log(...)` or `logRow(...)` into
+  `events`. Summaries are written without a subject ("added the charge ...")
+  because the client prefixes "You" or the person's name.
+- **Undo means restore.** Undo buttons call `POST /api/restore`, never
+  re-create the row.
+- **Migrations are additive and run on startup**: `CREATE TABLE IF NOT
+  EXISTS`, and `ALTER TABLE ... ADD COLUMN` guarded by a `pragma_table_info`
+  check. Never drop or rewrite existing data.
+- **People wording** goes through the helpers in `app.js`: `who(id)` gives
+  "You"/"you" for whoever holds the phone and the name otherwise, `does(id,
+  'owe')` gives "You owe" / "Hudson owes". Don't write names into UI strings
+  directly.
+- **Person colors** come from `data-person="1|2"` (`pnum(id)`), which sets
+  `--who`, `--who-soft` and, in games, `--mark`. Use those, not raw colors.
+- **Bump the service worker cache** (`CACHE` in `public/sw.js`) and add the
+  file to `SHELL` whenever you add a CSS or JS file the page loads.
+
+## Pitfalls we've hit
+
+- **Basecoat owns generic class names.** `.chart` (forced flex and a 16:9
+  box) broke a chart, and the action name `add` used as a class picked up the
+  grocery form's `.add` layout. Prefix new classes (`lead-chart`, `cal-*`) and
+  put enum-ish values in data attributes (`data-action="delete"`), not
+  classes. When something lays out strangely, grep `public/vendor/basecoat.css`
+  and `style.css` for the class.
+- **The tap-five-times trigger** listens to every `pointerdown` but ignores
+  dialogs and form controls, so fast grocery checking doesn't open Games.
+  Keep it that way if you touch it.
+- **Times**: SQLite `datetime('now')` is UTC (`"2026-12-02 17:07:00"`); parse
+  with `+ 'Z'`. Calendar dates (`date`, `due_date`) are local `YYYY-MM-DD`
+  strings; build them with `toLocaleDateString('en-CA')` and parse with
+  `+ 'T12:00'` so time zones can't shift the day.
+
+## Testing
+
+There's no test suite. Check changes by running the app and looking at it.
+
+- **Never test against the live database.** Run a throwaway server on another
+  port with its own data and backup folders:
+
+  ```sh
+  PORT=3499 DATA_DIR=/tmp/roomies-test BACKUP_DIR=/tmp/roomies-test-bk npm start
+  ```
+
+  Seed it through the API (send an `x-person` header so history has an actor).
+  To test a migration on real data, copy the database first with
+  `sqlite3 data/roomies.db ".backup /tmp/roomies-test/roomies.db"`.
+- `playwright` is a dev dependency. Launch with `chromium.launch({ channel:
+  'chrome' })` to use the installed Chrome. Screenshot at phone widths (360,
+  375, 393) in light and dark, and check for page errors.
+- When pointing a browser at the live server just to look, block non-GET
+  `/api/` requests so nothing gets written.
+- `node --check` every JS file you touch.
+
+## Running for real
+
+The live server runs detached on the Mac mini on port 3456, logging to
+`data/server.log`, reached through `tailscale serve`. Restart it after
+changing `server.js`; changes under `public/` are picked up on reload. Back up
+`data/roomies.db` with `sqlite3 ... ".backup ..."` before deploying a
+migration.

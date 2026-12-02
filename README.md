@@ -1,0 +1,108 @@
+# Roomies
+
+A small app for two roommates: a shared grocery list, who-owes-who charges, a
+sticky-note board, the house Wi-Fi and address, and a hidden scoreboard for the
+card games you play. Receipts are read by a vision model running on your own
+machine, so nothing leaves your network.
+
+It's one Node file and a folder of plain HTML, CSS and JS. No build step, no
+npm dependencies at runtime, and a single SQLite database.
+
+## What's in it
+
+- **List.** Groceries for you, for your roommate, or shared. Check things off
+  and they clear themselves after two days.
+- **Money.** Charge your roommate for something, split it in half, all of it,
+  a custom amount, or item by item from a receipt. Mark charges paid one at a
+  time or all at once. Rent and other bills can repeat weekly or monthly.
+- **Scan.** Take a photo of a receipt. A local model (via
+  [Ollama](https://ollama.com)) reads it, groups the items, guesses which ones
+  are shared staples, and checks things off the grocery list.
+- **Notes.** A board of sticky notes, with optional reminder dates.
+- **Home.** The address and Wi-Fi, one tap to copy, with a QR code guests can
+  scan to join.
+- **Games.** Tap five times quickly anywhere to open it. Keep score round by
+  round or just tap who won, then see who's ahead today, this week, month or
+  year, plus a GitHub-style calendar of who won each day.
+- **History.** Nothing is ever really deleted. A quiet link at the bottom of
+  Home shows every change either of you has made, lets you restore anything
+  removed, and downloads the whole database as JSON.
+
+It's a home-screen web app (PWA) on iPhone, with a thin WebView wrapper for
+Android in [`android/`](android).
+
+## Running it
+
+Needs **Node 22.5 or newer** (for the built-in `node:sqlite`).
+
+```sh
+npm start            # http://127.0.0.1:3456
+```
+
+The first time you open it, it asks for your names. Pick who's holding the
+phone and it remembers.
+
+Receipt scanning needs Ollama running with a vision model:
+
+```sh
+ollama pull gemma4:12b
+```
+
+Everything else works without it.
+
+### Settings
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `3456` | |
+| `HOST` | `127.0.0.1` | Localhost only by default; see below. |
+| `DATA_DIR` | `./data` | The database and receipt photos. Git-ignored. |
+| `BACKUP_DIR` | `~/RoomiesBackup` | Where the weekly snapshot goes. |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | |
+| `VISION_MODEL` | `gemma4:12b` | |
+
+### Getting it onto your phones
+
+The server only listens on localhost. The intended way in is
+[Tailscale](https://tailscale.com): `tailscale serve` gives it an HTTPS
+address that only devices on your tailnet can reach, which is also what the
+home-screen app and camera upload need.
+
+```sh
+tailscale serve --bg 3456
+```
+
+Then open `https://<your-machine>.<tailnet>.ts.net` on each phone and add it to
+the home screen. There's no login; being on the tailnet is the access control.
+
+### Android app
+
+`android/` is a minimal WebView app that loads the server's page, so updating
+the web app never needs a new APK. Point it at your own server when you build:
+
+```sh
+cd android
+./gradlew assembleRelease -ProomiesUrl=https://your-machine.your-tailnet.ts.net
+```
+
+## Backups
+
+Once a week the server writes a snapshot to `BACKUP_DIR`: a copy of the
+database (`roomies-YYYY-MM-DD.db`), the same data as readable JSON, and any new
+receipt photos. It keeps the last 26 weeks.
+
+To get it off the machine, share that folder with
+[Syncthing](https://syncthing.net). Ours goes to a second box over Tailscale
+only, with discovery and relays turned off, and the receiving side set to
+receive-only so it can never change the originals.
+
+## How it's built
+
+- `server.js`: the HTTP server, SQLite schema and migrations, the JSON API,
+  receipt scanning, the change log and weekly backups.
+- `public/`: the app. `app.js` is the core (list, money, scan, notes, home);
+  `games.js` and `history.js` are the two hidden screens. Styles are
+  [Basecoat](https://basecoatui.com) (shadcn/ui as plain CSS) plus `style.css`
+  for tokens and shared components.
+- Clients poll `/api/version` every few seconds and re-fetch when anything
+  changed, so both phones stay in sync without websockets.
