@@ -1,0 +1,259 @@
+/* Forms and dialogs: the money-first charge editor, dialog structure, scan states, a11y helpers.
+   Uses tokens from style.css only (no raw colors). */
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ---------- Dialog structure: header / scrolling section / footer that stays in reach ---------- */
+.dialog > form { min-height: 0; }
+.dialog > form > header { gap: 4px; }
+.dialog > form > header p { margin: 0; font-size: 14px; color: var(--muted-foreground); }
+.dialog > form > section { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* Basecoat convention: DOM order is always [secondary..., primary]. Phones stack with the
+   primary on top; from 640px up the row puts the primary rightmost. */
+.dialog > form > footer .btn { min-height: var(--control-h, 44px); }
+.dialog > form > footer .btn.wide { width: 100%; }
+@media (max-width: 639px) {
+  .dialog > form > footer { flex-direction: column-reverse; align-items: stretch; }
+  .dialog > form > footer .btn { width: 100%; }
+}
+@media (min-width: 640px) {
+  .dialog > form > footer .danger-ghost { margin-right: auto; }
+}
+.btn.danger-ghost { color: var(--destructive); }
+.btn.danger-ghost:hover { background: color-mix(in oklab, var(--destructive) 10%, transparent); color: var(--destructive); }
+
+.hint { margin: 0; }
+.hint:empty { display: none; }
+
+/* ---------- Money hero: the amount is the first and biggest thing in the charge form ---------- */
+.money-hero { display: flex; flex-direction: column; gap: 4px; padding: 16px 16px 12px; border-radius: var(--radius); background: var(--primary-soft, var(--muted)); }
+.money-input { display: flex; align-items: baseline; gap: 4px; }
+.money-input[hidden], .receipt-block[hidden] { display: none; }
+.money-input .cur { line-height: 1; color: var(--muted-foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
+.money-input input { flex: 1; min-width: 0; width: 100%; border: 0; background: transparent; color: var(--foreground); padding: 0;
+  font-variant-numeric: tabular-nums; outline: none; appearance: textfield; -moz-appearance: textfield; }
+.money-input input::-webkit-outer-spin-button, .money-input input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.money-input input::placeholder { color: var(--muted-foreground); }
+
+.money-hero .money-input .cur { font-family: var(--font-display, inherit); font-size: calc(var(--text-display, 40px) * .6); }
+.money-hero .money-input input { font-family: var(--font-display, inherit); font-size: var(--text-display, 40px); font-weight: 700;
+  letter-spacing: -0.03em; line-height: 1.15; height: auto; }
+.money-hero:focus-within { box-shadow: 0 0 0 2px var(--ring); }
+
+/* Smaller variant for the custom "how much they owe" amount: a regular-looking input with a $ */
+.money-input.sm { margin-top: 8px; align-items: center; height: var(--control-h, 44px); padding: 0 12px;
+  border: 1px solid var(--input, var(--border)); border-radius: var(--radius); background: var(--card); }
+.money-input.sm:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 40%, transparent); }
+.money-input.sm input { font-size: 16px; height: 100%; box-shadow: none; }
+
+/* ---------- Charge summary: the payoff. Pinned to the bottom of the scrolling form so the
+   live "You're charging Hudson $35.00" is always in view right above the primary action. ---------- */
+#expense-dialog .charge-summary { position: sticky; bottom: 0; z-index: 1; flex: none;
+  display: grid; grid-template-columns: 1fr auto; grid-template-areas: "who amt" "detail amt"; align-items: center;
+  column-gap: var(--space-3, 12px); row-gap: 2px; text-align: left; padding: var(--space-3, 12px) var(--space-4, 16px);
+  background: var(--primary-soft, var(--card)); border: 1px solid var(--border); box-shadow: var(--shadow-md, none); }
+#expense-dialog .charge-summary > span:first-child { grid-area: who; font-size: var(--text-sm, 13px); font-weight: 600; color: var(--foreground); }
+#expense-dialog .charge-summary .detail { grid-area: detail; font-size: var(--text-xs, 12px); }
+#expense-dialog .charge-summary strong { grid-area: amt; font-family: var(--font-display, inherit); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.charge-summary .detail { font-variant-numeric: tabular-nums; }
+#expense-dialog .charge-summary.is-empty { position: static; display: block; text-align: center; background: transparent; box-shadow: none; border-style: dashed; }
+
+/* Receipt photo + items sit together as reference material below the fields */
+.receipt-block { display: flex; flex-direction: column; gap: 8px; }
+.receipt-block a { display: block; border-radius: var(--radius); }
+.items li span:last-child { font-variant-numeric: tabular-nums; }
+
+
+/* ---------- Scan: one state at a time (idle picker, reading card, or recovery card) ---------- */
+#scan-drop[hidden], #manual-entry[hidden] { display: none; }
+#tab-scan[data-state] .scan-status { margin-top: 0; }
+.scan-status .warn strong { display: block; font-size: 14px; }
+.scan-status .warn p { margin: 4px 0 0; }
+.scan-actions { display: flex; flex-direction: column; gap: 8px; }
+.scan-actions .btn { width: 100%; min-height: var(--control-h, 44px); }
+
+/* ---------- Who dialog ---------- */
+.who-current { margin-left: auto; font-size: 12px; font-weight: 500; }
+.rename summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-h, 44px); }
+.rename summary .i { width: 14px; height: 14px; }
+.rename-body { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+
+/* The dialog pickers are real radiogroups (labelled by their field label); keep them as pill rows
+   rather than Basecoat's stacked [role=radiogroup] field-group layout. */
+.field > .pills[role=radiogroup]:not(.field) { display: flex; flex-direction: row; flex-wrap: wrap; width: auto; gap: 0 var(--space-2, 8px); container-type: normal; }
+.money-input.sm .cur { font-size: 16px; }
+
+/* Scrolling dialog content fades out under the header instead of slicing through it. The charge
+   summary lives between the scrolling section and the footer, so it never covers form content. */
+.dialog > form > section { mask-image: linear-gradient(to bottom, transparent 0, #000 var(--space-6, 24px)); padding-top: var(--space-5, 20px); }
+#expense-dialog .charge-summary { position: static; margin: var(--space-3, 12px) var(--space-6, 24px); }
+
+/* ---------- Home info: address + Wi-Fi ---------- */
+.house { margin-bottom: var(--space-6, 24px); }
+.house-cards { display: flex; flex-direction: column; gap: var(--space-3, 12px); }
+.house-card { padding: var(--space-4, 16px); gap: var(--space-3, 12px); }
+.house-row { display: flex; align-items: center; gap: var(--space-3, 12px); }
+.house-row .ico { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none;
+  background: var(--primary-soft, var(--muted)); color: var(--primary); }
+.house-row .grow { flex: 1; min-width: 0; }
+.house-label { font-size: var(--text-xs, 12px); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground); }
+.house-value { font-size: var(--text-md, 15px); font-weight: 500; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.house-value.address { white-space: pre-line; }
+.house-value.password { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 20px; word-break: break-all; font-weight: 600; letter-spacing: .02em; }
+.house-card .copy { width: var(--control-h, 44px); height: var(--control-h, 44px); flex: none; border-radius: 50%; }
+.house-card .maps { align-self: flex-start; margin-left: calc(36px + var(--space-3, 12px) - 12px); color: var(--primary); }
+.wifi-info { display: flex; flex-direction: column; gap: var(--space-4, 16px); }
+.wifi-info .house-row:nth-child(2) { padding-left: calc(36px + var(--space-3, 12px)); }
+.qr { margin: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-2, 8px);
+  padding-top: var(--space-4, 16px); border-top: 1px solid var(--border); }
+/* QR codes need dark-on-light to scan, in both themes. */
+.qr-tile { width: 176px; aspect-ratio: 1; padding: 12px; border-radius: var(--radius, 12px); background: #fff; box-shadow: var(--shadow-sm, none); }
+.qr-tile svg { display: block; width: 100%; height: 100%; }
+.qr-tile svg rect[fill="#000000"], .qr-tile svg path { fill: #111; }
+.qr figcaption { font-size: var(--text-sm, 13px); color: var(--muted-foreground); }
+.house-empty { display: flex; align-items: center; gap: var(--space-3, 12px); width: 100%; text-align: left; cursor: pointer;
+  padding: var(--space-4, 16px); border-radius: var(--radius-card, 16px); border: 1.5px dashed var(--border);
+  background: transparent; color: var(--foreground); font: inherit; min-height: var(--control-h, 44px); }
+.house-empty > .i { width: 36px; height: 36px; padding: 8px; border-radius: 10px; background: var(--primary-soft, var(--muted)); color: var(--primary); }
+.house-empty > span { display: flex; flex-direction: column; gap: 2px; }
+.house-empty:hover { background: var(--accent); }
+@media (min-width: 768px) {
+  .house-card.wifi { flex-direction: row; align-items: center; }
+  .house-card.wifi .wifi-info { flex: 1; }
+  .house-card.wifi .qr { padding: 0 0 0 var(--space-4, 16px); border-top: 0; border-left: 1px solid var(--border); }
+}
+
+/* Theme toggle in the page header */
+.top .theme-toggle { width: var(--control-h, 44px); height: var(--control-h, 44px); border-radius: 50%; color: var(--muted-foreground); flex: none; }
+.top .theme-toggle:hover { color: var(--foreground); }
+
+/* ---------- Notes board: sticky notes ---------- */
+:root {
+  --sticky-ink: oklch(.25 .02 60);
+  --sticky-yellow: #fff1a1; --sticky-pink: #ffd2df; --sticky-blue: #cfe6ff;
+  --sticky-green: #d3f3c6; --sticky-orange: #ffd9b3; --sticky-purple: #e3d6ff;
+  --sticky-font: "Marker Felt", "Chalkboard SE", "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive;
+  --sticky-shadow: 0 1px 1px rgb(0 0 0 / .06), 0 10px 18px -8px rgb(40 30 10 / .35);
+}
+.dark {
+  /* Paper stays paper in the dark, just a touch dimmer so it doesn't glare. */
+  --sticky-yellow: #efdc7e; --sticky-pink: #efb8c8; --sticky-blue: #b4d2f0;
+  --sticky-green: #b9e0aa; --sticky-orange: #efc294; --sticky-purple: #cbbcf0;
+  --sticky-shadow: 0 1px 1px rgb(0 0 0 / .3), 0 12px 22px -8px rgb(0 0 0 / .7);
+}
+[data-color="yellow"] { --paper: var(--sticky-yellow); } [data-color="pink"] { --paper: var(--sticky-pink); }
+[data-color="blue"] { --paper: var(--sticky-blue); } [data-color="green"] { --paper: var(--sticky-green); }
+[data-color="orange"] { --paper: var(--sticky-orange); } [data-color="purple"] { --paper: var(--sticky-purple); }
+
+.board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5, 20px) var(--space-4, 16px);
+  padding: var(--space-3, 12px) var(--space-1, 4px) var(--space-6, 24px); }
+.sticky, .sticky-add { position: relative; aspect-ratio: 1; min-height: 150px; border: 0; cursor: pointer; font: inherit; text-align: left; }
+.sticky { display: flex; flex-direction: column; gap: var(--space-2, 8px); padding: 26px 14px 12px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--paper) 92%, white) 0%, var(--paper) 30%, var(--paper) 100%);
+  color: var(--sticky-ink); border-radius: 2px 2px 14px 2px; box-shadow: var(--sticky-shadow);
+  transform: rotate(var(--tilt, 0deg)); transition: transform .18s cubic-bezier(.2,.8,.3,1.2), box-shadow .18s; }
+/* a little page curl in the bottom-right corner */
+.sticky::after { content: ""; position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; border-radius: 0 0 14px 0;
+  background: linear-gradient(315deg, transparent 45%, rgb(0 0 0 / .07) 50%, color-mix(in oklab, var(--paper) 80%, white) 56%); }
+.sticky:hover, .sticky:focus-visible { transform: rotate(0deg) translateY(-3px) scale(1.03); z-index: 1; }
+.sticky:active { transform: rotate(0deg) scale(.98); }
+.sticky:focus-visible { outline: 3px solid var(--ring); outline-offset: 4px; }
+.tape { position: absolute; top: -9px; left: 50%; width: 64px; height: 22px; transform: translateX(-50%) rotate(-3deg);
+  background: rgb(255 255 255 / .55); border: 1px solid rgb(255 255 255 / .6); box-shadow: 0 1px 2px rgb(0 0 0 / .08);
+  backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+.dark .tape { background: rgb(255 255 255 / .28); border-color: rgb(255 255 255 / .2); }
+.sticky-body { flex: 1; min-height: 0; overflow: hidden; font-family: var(--sticky-font); font-size: 17px; line-height: 1.3;
+  white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; }
+.sticky-by { font-size: 12px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sticky-due { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; background: rgb(255 255 255 / .55); color: var(--sticky-ink); }
+.sticky-due .i { width: 13px; height: 13px; }
+.sticky-due.today, .sticky-due.overdue { background: oklch(.55 .2 25); color: #fff; }
+.sticky-due.soon { background: rgb(0 0 0 / .1); }
+.sticky-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2, 8px);
+  border-radius: 14px; border: 2px dashed var(--border); background: transparent; color: var(--muted-foreground); font-weight: 600; }
+.sticky-add .i { width: 28px; height: 28px; padding: 10px; box-sizing: content-box; border-radius: 50%; background: var(--primary); color: var(--primary-foreground);
+  box-shadow: var(--shadow-md, none); }
+.sticky-add:hover { background: var(--accent); color: var(--foreground); }
+@media (min-width: 768px) { .board { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Editor: you write directly on the note */
+.sticky-paper { width: 100%; min-height: 180px; resize: none; border: 0; border-radius: 2px 2px 14px 2px; padding: 18px 16px;
+  background: var(--paper, var(--sticky-yellow)); color: var(--sticky-ink); box-shadow: var(--sticky-shadow);
+  font-family: var(--sticky-font); font-size: 19px; line-height: 1.35; transform: rotate(-.6deg); }
+.sticky-paper::placeholder { color: color-mix(in oklab, var(--sticky-ink) 45%, transparent); }
+.sticky-paper:focus { outline: 3px solid var(--ring); outline-offset: 3px; }
+.swatches { display: flex; gap: var(--space-1, 4px); flex-wrap: wrap; }
+.swatch { position: relative; width: var(--control-h, 44px); height: var(--control-h, 44px); display: grid; place-items: center; cursor: pointer; }
+.swatch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.swatch span { width: 32px; height: 32px; border-radius: 50%; background: var(--paper); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .12); transition: transform .12s; }
+.swatch input:checked + span { box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary); transform: scale(1.08); }
+.swatch input:focus-visible + span { outline: 2px solid var(--ring); outline-offset: 4px; }
+
+/* Something on the board is due: a dot on the Notes tab */
+.tabbar [data-tab=notes][data-due] { position: relative; }
+.tabbar [data-tab=notes][data-due]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 8px); width: 9px; height: 9px;
+  border-radius: 50%; background: oklch(.6 .2 25); box-shadow: 0 0 0 2px var(--background); }
+.field > .swatches[role=radiogroup]:not(.field) { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--space-1, 4px); width: auto; }
+
+/* Header actions: theme toggle + who's using this phone */
+.top-actions { display: flex; align-items: center; gap: var(--space-1, 4px); }
+.who-chip { display: inline-flex; align-items: center; gap: var(--space-2, 8px); height: var(--control-h, 44px); padding: 0 var(--space-3, 12px) 0 var(--space-1, 4px);
+  border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); font: inherit; font-size: var(--text-sm, 13px);
+  font-weight: 600; cursor: pointer; box-shadow: var(--shadow-sm, none); }
+.who-chip:hover { background: var(--accent); }
+.who-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.who-chip .avatar-btn { width: 34px; height: 34px; font-size: var(--text-sm, 13px); }
+.who-chip #who-name { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- receipt split by item ---------- */
+.item-split { --c-shared: var(--primary); --c-shared-soft: color-mix(in oklab, var(--primary) 14%, var(--card));
+  display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2); }
+.item-split[hidden] { display: none; }
+.split-overview { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
+.split-overview .tot { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius); background: var(--muted); border-top: 3px solid var(--c); }
+.split-overview .tot span { font-size: var(--text-xs); color: var(--muted-foreground); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.split-overview .tot strong { font-size: var(--text-lg, 17px); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.tot-shared, .seg-shared { --c: var(--c-shared); --c-soft: var(--c-shared-soft); }
+.tot-payer, .seg-payer { --c: var(--c-payer); --c-soft: var(--c-payer-soft); }
+.tot-other, .seg-other { --c: var(--c-other); --c-soft: var(--c-other-soft); }
+.item-split .hint { margin: 0; display: flex; align-items: center; gap: var(--space-2); }
+.item-split .hint .i { width: 14px; height: 14px; color: var(--primary); flex: none; }
+
+.cats, .cat-items { list-style: none; margin: 0; padding: 0; }
+.cats { border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); background: var(--card); overflow: hidden; }
+.cat + .cat { border-top: 1px solid var(--border); }
+.cat-row { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-1) var(--space-3); }
+.cat-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: left;
+  background: none; border: 0; padding: 0; color: inherit; font: inherit; }
+.cat-name strong { font-size: var(--text-sm); font-weight: 600; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.cat-name strong { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cat-toggle strong { display: flex; }
+.cat-name span { font-variant-numeric: tabular-nums; }
+.cat-toggle { cursor: pointer; min-height: 44px; justify-content: center; border-radius: var(--radius-sm, 6px); }
+.cat-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.cat-toggle .chev { width: 16px; height: 16px; flex: none; color: var(--muted-foreground); transition: transform .2s; }
+.cat.open .chev { transform: rotate(180deg); }
+.cat-items { background: var(--muted); border-top: 1px solid var(--border); }
+.cat-items .cat-row { min-height: 48px; padding-left: var(--space-4); }
+.cat-items li + li { border-top: 1px dashed var(--border); }
+.cat-items .cat-name strong { font-weight: 500; }
+
+/* Three-way segmented switch: Split / payer / roommate. 44px hit area, compact visual. */
+.seg { flex: none; display: flex; padding: 3px; gap: 2px; border-radius: var(--radius-pill); background: var(--muted);
+  border: 1px solid var(--border); }
+.cat-items .seg { background: var(--card); }
+.seg label { position: relative; display: flex; cursor: pointer; }
+.seg label::before { content: ""; position: absolute; inset: -7px -1px; } /* stretch the tap target to 44px */
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: inline-flex; align-items: center; justify-content: center; height: 30px; min-width: 42px; max-width: 72px;
+  padding: 0 6px; border-radius: var(--radius-pill); font-size: var(--text-xs); font-weight: 600;
+  color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s, color .15s; }
+.seg label:hover span { color: var(--foreground); }
+.seg input:checked + span { background: var(--c-soft); color: var(--foreground); box-shadow: inset 0 0 0 1.5px var(--c), var(--shadow-sm); }
+.seg input:focus-visible + span { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+.items .tag { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: var(--radius-pill); font-size: var(--text-xs);
+  font-weight: 600; background: var(--muted); color: var(--muted-foreground); }
+.items .tag-shared { background: color-mix(in oklab, var(--primary) 14%, var(--card)); color: var(--foreground); }

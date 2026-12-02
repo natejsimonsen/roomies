@@ -16,6 +16,17 @@ const person = id => S.people.find(p => p.id === Number(id));
 const name = id => person(id)?.name ?? '?';
 const other = () => S.people.find(p => p.id !== me) || S.people[1];
 const needsSetup = () => S.people.some(p => p.name === 'Roommate');
+// People wording lives here so every screen says the same thing: the current user is
+// always "You"/"you", the roommate is always their name.
+// A null id means "whoever is holding the phone" (first run, before anyone is picked).
+const isMe = id => id == null || Number(id) === me;
+const who = (id, cap = false) => isMe(id) ? (cap ? 'You' : 'you') : name(id);
+const does = (id, verb, cap = true) => `${who(id, cap)} ${isMe(id) ? verb : verb + 's'}`; // "You owe" / "Hudson owes"
+const charging = (payer, debtor) => `${who(payer, true)}${isMe(payer) ? "'re" : ' is'} charging ${who(debtor)}`;
+// 1-based position in S.people; the stylesheet colors [data-person] per person.
+const pnum = id => S.people.findIndex(p => p.id === Number(id)) + 1;
+// Current user first, so pickers always read "You · Hudson".
+const peopleMeFirst = () => [...S.people].sort((a, b) => isMe(b.id) - isMe(a.id));
 
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -45,38 +56,39 @@ function ago(sqlTime) {
 }
 
 // ---------- rendering ----------
-const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes' };
+const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home' };
 
 function render() {
   $('#who .avatar-btn').textContent = me ? name(me)[0].toUpperCase() : '?';
+  if (me) $('#who .avatar-btn').dataset.person = pnum(me); else delete $('#who .avatar-btn').dataset.person;
   $('#who-name').textContent = me ? name(me) : 'You';
   renderGroceries();
   renderMoney();
   renderNotes();
+  renderHouse();
 }
 
 function renderGroceries() {
   const o = other();
   const forMe = store.get('for') ?? 'me';
-  $('#for-picker').innerHTML = [['me', `For me`], ['both', 'For both'], ['them', `For ${o.name}`]]
-    .map(([v, l]) => `<label><input type="radio" name="for" value="${v}" ${v === forMe ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('');
+  $('#for-picker').innerHTML = pills('for', [['me', who(me, true)], ['both', 'Shared'], ['them', who(o.id, true)]], forMe);
 
   const open = S.groceries.filter(g => !g.done);
   const done = S.groceries.filter(g => g.done);
   const groups = [
-    [`${name(me)} wants`, open.filter(g => g.for_person === me)],
-    ['Shared', open.filter(g => g.for_person == null)],
-    [`${o.name} wants`, open.filter(g => g.for_person === o.id)],
+    [does(me, 'want'), open.filter(g => g.for_person === me), pnum(me)],
+    ['Shared', open.filter(g => g.for_person == null), 0],
+    [does(o.id, 'want'), open.filter(g => g.for_person === o.id), pnum(o.id)],
   ];
   const row = g => `
     <div class="row ${g.done ? 'done' : ''} ${g.id === lastAdded ? 'enter' : ''}" data-id="${g.id}">
       <input type="checkbox" class="input" ${g.done ? 'checked' : ''} aria-label="Got ${esc(g.name)}">
       <div class="grow"><div class="name">${esc(g.name)}</div>
-        ${g.added_by && g.added_by !== me && g.for_person !== g.added_by ? `<div class="sub">added by ${esc(name(g.added_by))}</div>` : ''}</div>
+        ${g.added_by && g.added_by !== me && g.for_person !== g.added_by ? `<div class="sub">added by ${esc(who(g.added_by))}</div>` : ''}</div>
       <button class="btn x" data-variant="ghost" data-size="icon-sm" aria-label="Remove ${esc(g.name)}">${icon('x')}</button>
     </div>`;
-  $('#grocery-groups').innerHTML = groups.filter(([, items]) => items.length).map(([title, items]) => `
-    <div class="group">
+  $('#grocery-groups').innerHTML = groups.filter(([, items]) => items.length).map(([title, items, n]) => `
+    <div class="group"${n ? ` data-person="${n}"` : ''}>
       <div class="group-head"><h2>${esc(title)}</h2><span class="count">${items.length}</span></div>
       <div class="list">${items.map(row).join('')}</div>
     </div>`).join('') + (done.length ? `
@@ -101,9 +113,9 @@ function charge(e) {
 function chargeRow(e) {
   const { debtor, owed, mine } = charge(e);
   const paid = !!e.paid_at;
-  const who = e.paid_by === me ? `You charged ${esc(debtor.name)}` : `${esc(name(e.paid_by))} charged you`;
-  const sub = paid ? `${who} · paid ${fmtDay(e.paid_at.slice(0, 10))}` : `${who} · ${fmtDay(e.date)}`;
-  return `<div class="row expense ${paid ? 'paid' : ''}" data-id="${e.id}">
+  const line = `${esc(who(e.paid_by, true))} charged ${esc(who(debtor.id))}`;
+  const sub = paid ? `${line} · paid ${fmtDay(e.paid_at.slice(0, 10))}` : `${line} · ${fmtDay(e.date)}`;
+  return `<div class="row expense ${paid ? 'paid' : ''}" data-id="${e.id}" data-person="${pnum(e.paid_by)}">
     <span class="ico">${icon(e.recurring_id ? 'repeat' : e.receipt ? 'receipt' : 'wallet')}</span>
     <div class="grow"><div class="name">${esc(e.description)}</div><div class="sub">${sub}</div></div>
     <div class="amt"><span class="${paid ? '' : mine > 0 ? 'pos' : mine < 0 ? 'neg' : ''}">${owed ? (mine > 0 ? '+' : '−') + money(owed) : money(0)}</span>
@@ -119,7 +131,7 @@ function renderMoney() {
   const paid = S.expenses.filter(e => e.paid_at || !charge(e).owed);
   $('#balance').innerHTML = mine === 0
     ? `<div class="label-sm">You and ${esc(o.name)} are</div><div class="big">All square</div>`
-    : `<div class="label-sm">${mine > 0 ? `${esc(o.name)} owes you` : `You owe ${esc(o.name)}`}</div>
+    : `<div class="label-sm">${esc(mine > 0 ? `${does(o.id, 'owe')} you` : `${does(me, 'owe')} ${o.name}`)}</div>
        <div class="big ${mine > 0 ? 'owed' : 'owe'}">${money(Math.abs(mine))}</div>
        <div class="label-sm">${unpaid.length} unpaid charge${unpaid.length === 1 ? '' : 's'}</div>`;
   $('#new-expense-label').textContent = `Charge ${o.name}`;
@@ -128,10 +140,10 @@ function renderMoney() {
   $('#recurring').hidden = !S.recurring.length;
   const monthly = S.recurring.reduce((a, r) => a + (r.frequency === 'monthly' ? r.amount_cents : Math.round(r.amount_cents * 52 / 12)), 0);
   $('#recurring-total').textContent = S.recurring.length ? `≈ ${money(monthly)}/mo` : '';
-  $('#recurring-list').innerHTML = S.recurring.map(r => `<div class="row recurring-row" data-id="${r.id}">
+  $('#recurring-list').innerHTML = S.recurring.map(r => `<div class="row recurring-row" data-id="${r.id}" data-person="${pnum(r.paid_by)}">
       <span class="ico">${icon('repeat')}</span>
       <div class="grow"><div class="name">${esc(r.description)}</div>
-        <div class="sub">${r.frequency === 'monthly' ? `Monthly, ${ord(r.day)}` : `Weekly, ${new Date(r.next_date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })}`} · ${r.paid_by === me ? 'you pay' : esc(name(r.paid_by)) + ' pays'}</div></div>
+        <div class="sub">${esc(does(r.paid_by, 'charge'))} ${esc(who(S.people.find(p => p.id !== r.paid_by).id))} · ${r.frequency === 'monthly' ? `monthly, ${ord(r.day)}` : `weekly, ${new Date(r.next_date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })}`}</div></div>
       <div class="amt">${money(r.amount_cents)}<div class="sub">next ${fmtDay(r.next_date)}</div></div>
     </div>`).join('');
 
@@ -143,11 +155,165 @@ function renderMoney() {
   $('#expense-empty').hidden = S.expenses.length > 0 || S.recurring.length > 0;
 }
 
-function renderNotes() {
-  const n = S.notes;
-  if (document.activeElement !== $('#notes') && $('#notes').value !== n.body) $('#notes').value = n.body;
-  $('#notes-meta').textContent = n.updated_at ? `Edited by ${n.updated_by === me ? 'you' : name(n.updated_by)} · ${ago(n.updated_at)}` : 'Shared with both of you.';
+// ---------- home info (address + wifi) ----------
+async function copyText(text, label) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { // older iOS / non-secure contexts
+    const t = Object.assign(document.createElement('textarea'), { value: text });
+    t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+  toast(`${label} copied`);
 }
+
+// Standard Wi-Fi join payload that iOS and Android cameras understand.
+const wifiEsc = v => String(v).replace(/([\\;,:"])/g, '\\$1');
+function wifiQr(h) {
+  if (typeof qrcode !== 'function' || !h.wifi_ssid) return '';
+  const qr = qrcode(0, 'M');
+  qr.addData(`WIFI:T:${h.wifi_security};S:${wifiEsc(h.wifi_ssid)};${h.wifi_security === 'nopass' ? '' : `P:${wifiEsc(h.wifi_password)};`};`);
+  qr.make();
+  return qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true, alt: `QR code to join ${h.wifi_ssid}` });
+}
+
+function renderHouse() {
+  const h = S.house;
+  const copyBtn = (field, label) => `<button class="btn copy" data-variant="outline" data-size="icon" data-copy="${field}" aria-label="Copy ${label}" title="Copy ${label}">${icon('copy')}</button>`;
+  if (!h.address && !h.wifi_ssid) {
+    $('#house').innerHTML = `<button class="house-empty" id="house-add">${icon('home')}<span><strong>Add your address and Wi-Fi</strong>
+      <span class="muted small">So it's one tap to copy, and guests can scan to join.</span></span></button>`;
+    $('#house-edit').hidden = true;
+    return;
+  }
+  $('#house-edit').hidden = false;
+  $('#house').innerHTML = (h.address ? `<div class="card house-card">
+      <div class="house-row"><span class="ico">${icon('map')}</span>
+        <div class="grow"><div class="house-label">Address</div><div class="house-value address">${esc(h.address)}</div></div>
+        ${copyBtn('address', 'address')}</div>
+      <a class="btn maps" data-variant="ghost" data-size="sm" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(h.address)}" target="_blank" rel="noopener">Open in Google Maps</a>
+    </div>` : '')
+    + (h.wifi_ssid ? `<div class="card house-card wifi">
+      <div class="wifi-info">
+        <div class="house-row"><span class="ico">${icon('wifi')}</span>
+          <div class="grow"><div class="house-label">Wi-Fi network</div><div class="house-value">${esc(h.wifi_ssid)}</div></div>
+          ${copyBtn('wifi_ssid', 'network name')}</div>
+        ${h.wifi_security === 'nopass' ? '<p class="muted small">Open network, no password.</p>' : `<div class="house-row">
+          <div class="grow"><div class="house-label">Password</div><div class="house-value password">${esc(h.wifi_password)}</div></div>
+          ${copyBtn('wifi_password', 'password')}</div>`}
+      </div>
+      <figure class="qr"><div class="qr-tile">${wifiQr(h)}</div><figcaption>Scan with a phone camera to join</figcaption></figure>
+    </div>` : '');
+}
+
+$('#house').addEventListener('click', e => {
+  if (e.target.closest('#house-add')) return openHouse();
+  const b = e.target.closest('[data-copy]');
+  if (b) copyText(S.house[b.dataset.copy], { address: 'Address', wifi_ssid: 'Network name', wifi_password: 'Password' }[b.dataset.copy]);
+});
+function openHouse() {
+  const f = $('#house-form'), h = S.house;
+  f.address.value = h.address; f.wifi_ssid.value = h.wifi_ssid; f.wifi_password.value = h.wifi_password;
+  $('#h-sec').innerHTML = pills('wifi_security', [['WPA', 'WPA/WPA2/WPA3'], ['WEP', 'WEP'], ['nopass', 'No password']], h.wifi_security);
+  const d = $('#house-dialog');
+  d.onclose = async () => {
+    if (d.returnValue !== 'save') return;
+    await act('PUT', '/api/house', { address: f.address.value, wifi_ssid: f.wifi_ssid.value, wifi_password: f.wifi_password.value, wifi_security: f.wifi_security.value });
+    toast('Home info saved');
+  };
+  d.returnValue = '';
+  d.showModal();
+}
+$('#house-edit').onclick = openHouse;
+
+// ---------- sticky-note board ----------
+const STICKY_COLORS = ['yellow', 'pink', 'blue', 'green', 'orange', 'purple'];
+const TILTS = [-2.2, 1.6, -1.1, 2.4, -1.8, 1];
+
+function dueLabel(d) {
+  const t = today();
+  const tomorrow = new Date(Date.now() + 864e5).toLocaleDateString('en-CA');
+  if (d < t) return ['overdue', `Overdue · ${fmtDay(d)}`];
+  if (d === t) return ['today', 'Today'];
+  if (d === tomorrow) return ['soon', 'Tomorrow'];
+  return ['later', new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })];
+}
+const dueCount = () => S.stickies.filter(n => n.due_date && n.due_date <= today()).length;
+
+function renderNotes() {
+  const notes = S.stickies;
+  $('#sticky-count').textContent = notes.length ? notes.length : '';
+  $('#board').innerHTML = `<button class="sticky-add" id="sticky-add">${icon('plus')}<span>New note</span></button>`
+    + notes.map(n => {
+      const due = n.due_date && dueLabel(n.due_date);
+      return `<button class="sticky" data-id="${n.id}" data-color="${n.color}" style="--tilt:${TILTS[n.id % TILTS.length]}deg"
+          aria-label="Note from ${esc(who(n.author))}: ${esc(n.body.slice(0, 80))}">
+        <span class="tape" aria-hidden="true"></span>
+        ${due ? `<span class="sticky-due ${due[0]}">${icon('bell')}${esc(due[1])}</span>` : ''}
+        <span class="sticky-body">${esc(n.body)}</span>
+        <span class="sticky-by">— ${esc(who(n.author))} · ${ago(n.updated_at)}</span>
+      </button>`;
+    }).join('');
+  // A dot on the Notes tab when something on the board is due.
+  $('[data-tab=notes]').toggleAttribute('data-due', dueCount() > 0);
+}
+
+$('#board').addEventListener('click', e => {
+  if (e.target.closest('#sticky-add')) return openSticky();
+  const el = e.target.closest('.sticky'); if (!el) return;
+  openSticky(S.stickies.find(n => n.id === Number(el.dataset.id)));
+});
+
+function openSticky(note) {
+  const f = $('#sticky-form'), d = $('#sticky-dialog');
+  const color = note?.color || STICKY_COLORS[S.stickies.length % STICKY_COLORS.length];
+  $('#sticky-title').textContent = note ? `Note from ${who(note.author)}` : 'New note';
+  f.body.value = note?.body || '';
+  f.due_date.value = note?.due_date || '';
+  $('#s-colors').innerHTML = STICKY_COLORS.map(c => `<label class="swatch" data-color="${c}"><input type="radio" name="color" value="${c}" ${c === color ? 'checked' : ''}
+    aria-label="${c[0].toUpperCase() + c.slice(1)}"><span></span></label>`).join('');
+  $('#s-body').dataset.color = color;
+  $('#sticky-delete').hidden = !note;
+  $('#sticky-save').textContent = note ? 'Save' : 'Stick it up';
+  $('#sticky-error').textContent = '';
+  d.returnValue = '';
+  d.showModal();
+  if (!note) $('#s-body').focus();
+  d.onclose = async () => {
+    if (d.returnValue === 'delete') {
+      await act('DELETE', `/api/stickies/${note.id}`);
+      return toast('Note peeled off', () => act('POST', '/api/stickies', note));
+    }
+  };
+  $('#sticky-save').onclick = async ev => {
+    ev.preventDefault();
+    const body = { body: f.body.value, color: f.color.value, due_date: f.due_date.value || null, author: me };
+    try {
+      await act(note ? 'PATCH' : 'POST', note ? `/api/stickies/${note.id}` : '/api/stickies', body);
+      d.close('save');
+      toast(note ? 'Note updated' : 'Stuck to the board');
+    } catch (err) { $('#sticky-error').textContent = err.message; }
+  };
+}
+$('#s-colors').addEventListener('change', e => { $('#s-body').dataset.color = e.target.value; });
+
+
+// ---------- theme ----------
+const THEMES = { system: ['monitor', 'Theme: match system'], light: ['sun', 'Theme: light'], dark: ['moon', 'Theme: dark'] };
+function renderThemeToggle() {
+  const [ic, label] = THEMES[themePref()] || THEMES.system;
+  $('#theme-toggle').innerHTML = icon(ic);
+  $('#theme-toggle').setAttribute('aria-label', `${label}. Tap to change.`);
+  $('#theme-toggle').title = label;
+}
+$('#theme-toggle').onclick = () => {
+  const order = ['system', 'light', 'dark'];
+  const next = order[(order.indexOf(themePref()) + 1) % order.length];
+  store.set('theme', next);
+  applyTheme();
+  renderThemeToggle();
+  toast({ system: 'Matching your phone', light: 'Light mode', dark: 'Dark mode' }[next]);
+};
+renderThemeToggle();
 
 // ---------- tabs ----------
 function showTab(tab) {
@@ -160,7 +326,7 @@ function showTab(tab) {
 $$('.tabbar [data-tab]').forEach(b => b.onclick = () => {
   showTab(b.dataset.tab);
   // The camera button goes straight to the photo picker unless a scan is already running.
-  if (b.dataset.tab === 'scan' && $('#scan-status').hidden) $('#scan-file').click();
+  if (b.dataset.tab === 'scan' && scanState !== 'reading') $('#scan-file').click();
 });
 showTab(store.get('tab') || 'list');
 
@@ -198,29 +364,36 @@ const pills = (groupName, options, checked) => options.map(([v, l]) =>
   `<label><input type="radio" name="${groupName}" value="${v}" ${String(v) === String(checked) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('');
 
 function openExpense(prefill = {}) {
-  draft = prefill;
+  draft = { ...prefill, items: prefill.items?.map(i => ({ ...i })) };
   form.reset();
   $('#expense-error').textContent = '';
-  $('#expense-title').textContent = prefill.receipt ? 'Check the receipt' : 'New expense';
+  $('#expense-title').textContent = prefill.receipt ? 'Check the receipt' : 'New charge';
   $('#expense-sub').textContent = prefill.receipt ? 'Read from your photo. Fix anything that looks off.' : '';
   form.description.value = prefill.description || '';
-  form.amount.value = prefill.amount ?? '';
+  form.amount.value = prefill.amount != null && prefill.amount !== '' ? Number(prefill.amount).toFixed(2) : '';
   form.date.value = prefill.date || today();
-  $('#paid-picker').innerHTML = pills('paid_by', S.people.map(p => [p.id, p.id === me ? 'You' : p.name]), me || S.people[0].id);
-  $('#split-picker').innerHTML = pills('split', [['even', 'Half'], ['all', 'All of it'], ['custom', 'Custom amount']], 'even');
-  $('#f-owe').hidden = true; $('#f-owe').value = '';
+  $('#paid-picker').innerHTML = pills('paid_by', peopleMeFirst().map(p => [p.id, who(p.id, true)]), me || S.people[0].id);
+  // A sorted receipt splits item by item; Half/All/Custom stay available as overrides.
+  const byItem = !!prefill.items?.length && prefill.items.every(i => i.assign);
+  $('#split-picker').innerHTML = pills('split', [...(byItem ? [['items', 'By item']] : []), ['even', 'Half'], ['all', 'All of it'], ['custom', 'Custom amount']], byItem ? 'items' : 'even');
+  openCats.clear();
+  renderItemSplit();
+  $('#owe-custom').hidden = true; $('#f-owe').value = '';
   $('#repeat-field').hidden = !!prefill.receipt;
   $('#repeat-picker').innerHTML = pills('repeat', [['once', 'Just once'], ['weekly', 'Every week'], ['monthly', 'Every month']], 'once');
   $('#repeat-hint').textContent = '';
   chargeSummary();
 
-  $('#expense-warnings').innerHTML = (prefill.receipt ? `<img class="receipt-thumb" src="/receipts/${prefill.receipt}" alt="Receipt">` : '')
-    + (prefill.warnings || []).map(w => `<div class="warn">${icon('alert')}<span>${esc(w)}</span></div>`).join('');
+  const warnings = prefill.warnings || [];
+  $('#expense-warnings').innerHTML = warnings.map(w => `<div class="warn">${icon('alert')}<span>${esc(w)}</span></div>`).join('')
+    + (warnings.length ? `<p class="muted small hint">Check the total against the photo below and fix it above if it's off.</p>` : '');
   const items = prefill.items || [];
+  $('#expense-receipt').hidden = !prefill.receipt && !items.length;
+  $('#expense-receipt-img').innerHTML = prefill.receipt ? `<a href="/receipts/${prefill.receipt}" target="_blank" aria-label="Open the receipt photo"><img class="receipt-thumb" src="/receipts/${prefill.receipt}" alt="Receipt photo"></a>` : '';
   $('#expense-items').hidden = !items.length;
-  $('#expense-items').open = !!prefill.warnings?.length;
-  $('#expense-items summary').textContent = `${items.length} items read from the receipt`;
-  $('#expense-items ul').innerHTML = items.map(i => `<li><span>${esc(i.name)}</span><span>$${Number(i.price).toFixed(2)}</span></li>`).join('')
+  $('#expense-items').open = !!warnings.length;
+  $('#expense-items summary').textContent = byItem ? 'Receipt totals' : `${items.length} items read from the receipt`;
+  $('#expense-items ul').innerHTML = (byItem ? '' : items.map(i => `<li><span>${esc(i.name)}</span><span>$${Number(i.price).toFixed(2)}</span></li>`).join(''))
     + (prefill.subtotal != null ? `<li class="sum"><span>Subtotal</span><span>$${prefill.subtotal.toFixed(2)}</span></li>
       <li class="sum"><span>Tax</span><span>$${prefill.tax.toFixed(2)}</span></li>` : '')
     + (prefill.transcript ? `<li class="sum"><details><summary>What the model read</summary><pre>${esc(prefill.transcript)}</pre></details></li>` : '');
@@ -240,21 +413,115 @@ function chargeTerms() {
   const debtor = S.people.find(p => p.id !== payer);
   const total = Math.round(Number(form.amount.value || 0) * 100);
   const mode = form.split.value;
-  const owed = mode === 'all' ? total : mode === 'custom' ? Math.round(Number($('#f-owe').value || 0) * 100) : Math.floor(total / 2);
+  const owed = mode === 'all' ? total : mode === 'custom' ? Math.round(Number($('#f-owe').value || 0) * 100)
+    : mode === 'items' ? itemOwed(total) : Math.floor(total / 2);
   return { payer, debtor, total, owed, mode };
 }
 function chargeSummary() {
-  const { payer, debtor, total, owed } = chargeTerms();
-  $('#owe-label').textContent = debtor.id === me ? 'You owe' : `${debtor.name} owes`;
-  $('#f-owe').placeholder = `How much ${debtor.id === me ? 'you owe' : debtor.name + ' owes'}`;
-  $('#charge-summary').innerHTML = !total ? '' : `<span>${payer === me ? `You're charging ${esc(debtor.name)}` : `${esc(name(payer))} is charging you`}</span>
-    <strong>${money(Math.min(owed, total))}</strong>`;
+  const { payer, debtor, total, owed, mode } = chargeTerms();
+  $('#owe-label').textContent = `How much ${does(debtor.id, 'owe', false)}`;
+  $('#owe-hint').textContent = mode !== 'custom' || !total ? ''
+    : owed > total ? `That's more than the ${money(total)} total.`
+    : `${does(payer, 'cover')} the other ${money(total - owed)}.`;
+  $('#expense-save').textContent = isMe(payer) ? `Charge ${name(debtor.id)}` : 'Save charge';
+  const r = form.repeat.value;
+  const how = mode === 'items' ? 'By item, tax split the same way' : mode === 'even' ? `Half of ${money(total)}` : mode === 'all' ? `All of ${money(total)}` : `Part of ${money(total)}`;
+  const when = r === 'monthly' ? ' · every month' : r === 'weekly' ? ' · every week' : '';
+  $('#charge-summary').classList.toggle('is-empty', !total);
+  $('#charge-summary').innerHTML = !total
+    ? `<span>Enter the total to see what ${esc(does(debtor.id, 'owe', false))}</span>`
+    : `<span>${esc(charging(payer, debtor.id))}</span>
+    <strong>${money(Math.min(owed, total))}</strong><span class="detail">${how}${when}</span>`;
 }
+// ---------- receipt items: who each one is for ----------
+// Items carry assign = 'shared' | 'payer' | 'other', relative to whoever paid, so
+// switching "Who paid" keeps personal items with the person who bought them.
+const openCats = new Set();
+const cents = v => Math.round(Number(v) * 100);
+const ASSIGN = ['shared', 'payer', 'other'];
+function itemOwed(total) {
+  const items = draft.items || [];
+  const sum = items.reduce((a, i) => a + cents(i.price), 0);
+  const raw = items.reduce((a, i) => a + (i.assign === 'other' ? cents(i.price) : i.assign === 'shared' ? cents(i.price) / 2 : 0), 0);
+  return sum ? Math.round(raw * total / sum) : 0; // scaled to the total so tax splits the same way
+}
+function itemCats() {
+  const cats = new Map();
+  (draft.items || []).forEach((it, n) => {
+    const c = cats.get(it.category) || { name: it.category, items: [], total: 0 };
+    c.items.push({ ...it, n }); c.total += cents(it.price); cats.set(it.category, c);
+  });
+  return [...cats.values()];
+}
+function segment(group, value, label) {
+  const payer = Number(form.paid_by?.value || me);
+  const debtor = S.people.find(p => p.id !== payer);
+  const names = { shared: 'Split', payer: who(payer, true), other: who(debtor.id, true) };
+  return `<div class="seg" role="radiogroup" aria-label="${esc(label)}">${ASSIGN.map(a =>
+    `<label class="seg-${a}"><input type="radio" name="${group}" value="${a}" ${value === a ? 'checked' : ''}><span>${esc(names[a])}</span></label>`).join('')}</div>`;
+}
+function renderItemSplit() {
+  const box = $('#item-split');
+  box.hidden = form.split?.value !== 'items';
+  if (box.hidden) return;
+  if (!draft.cats) draft.cats = itemCats().sort((a, b) => b.total - a.total).map(c => c.name); // stable order while toggling
+  const cats = itemCats().sort((a, b) => draft.cats.indexOf(a.name) - draft.cats.indexOf(b.name));
+  const payer = Number(form.paid_by.value);
+  const debtor = S.people.find(p => p.id !== payer);
+  const sums = { shared: 0, payer: 0, other: 0 };
+  for (const i of draft.items) sums[i.assign] += cents(i.price);
+  const listed = draft.items.filter(i => i.grocery_id);
+  const row = (it, sub) => `<div class="cat-row"><div class="cat-name"><strong>${esc(it.name)}</strong>
+      <span class="muted small">${sub}</span></div>${segment(`a-i-${it.n}`, it.assign, `${it.name} is for`)}</div>`;
+  box.style.cssText = `--c-payer: var(--person-${pnum(payer)}); --c-other: var(--person-${pnum(debtor.id)}); --c-payer-soft: var(--person-${pnum(payer)}-soft); --c-other-soft: var(--person-${pnum(debtor.id)}-soft)`;
+  box.innerHTML = `
+    <div class="split-overview">${ASSIGN.map(a => `<div class="tot tot-${a}"><span>${a === 'shared' ? 'Split' : esc(who(a === 'payer' ? payer : debtor.id, true))}</span><strong>${money(sums[a])}</strong></div>`).join('')}</div>
+    <p class="muted small hint">Shared staples are split; the rest is ${esc(isMe(payer) ? 'yours' : name(payer) + "'s")}. Change a group or open it to change one item.</p>
+    <ul class="cats">${cats.map((c, ci) => {
+      if (c.items.length === 1) {
+        const it = c.items[0];
+        return `<li class="cat">${row(it, `${esc(c.name)} · ${money(cents(it.price))}${it.grocery_id ? ' · on the list' : ''}`)}</li>`;
+      }
+      const vals = new Set(c.items.map(i => i.assign));
+      const open = openCats.has(c.name);
+      return `<li class="cat${open ? ' open' : ''}">
+        <div class="cat-row"><button type="button" class="cat-name cat-toggle" data-cat="${esc(c.name)}" aria-expanded="${open}">
+          <strong>${esc(c.name)}<svg class="i chev" aria-hidden="true"><use href="#i-chevron"/></svg></strong>
+          <span class="muted small">${c.items.length} items · ${money(c.total)}${vals.size > 1 ? ' · mixed' : ''}</span></button>
+          ${segment(`a-c-${ci}`, vals.size === 1 ? [...vals][0] : null, `All ${c.name} are for`)}</div>
+        ${open ? `<ul class="cat-items">${c.items.map(it => `<li>${row(it, `${money(cents(it.price))}${it.grocery_id ? ' · on the list' : ''}`)}</li>`).join('')}</ul>` : ''}
+      </li>`;
+    }).join('')}</ul>
+    ${listed.length ? `<p class="muted small hint">${icon('check')}Checks off ${esc(listed.map(i => i.name).slice(0, 3).join(', '))}${listed.length > 3 ? ` and ${listed.length - 3} more` : ''} on the list.</p>` : ''}`;
+  box.dataset.cats = JSON.stringify(cats.map(c => c.name));
+}
+function assignItems(input) {
+  const [, kind, key] = input.name.split('-');
+  if (kind === 'c') {
+    const cat = JSON.parse($('#item-split').dataset.cats)[key];
+    for (const it of draft.items) if (it.category === cat) it.assign = input.value;
+  } else draft.items[key].assign = input.value;
+  renderItemSplit();
+  $(`#item-split input[name="${input.name}"][value="${input.value}"]`)?.focus();
+  chargeSummary();
+}
+$('#item-split').addEventListener('click', e => {
+  const t = e.target.closest('.cat-toggle'); if (!t) return;
+  openCats.has(t.dataset.cat) ? openCats.delete(t.dataset.cat) : openCats.add(t.dataset.cat);
+  renderItemSplit();
+  $(`#item-split .cat-toggle[data-cat="${CSS.escape(t.dataset.cat)}"]`)?.focus();
+});
+
+// Money inputs read as money once you leave them: 70 -> 70.00.
+const fmtMoneyInput = el => { if (el.value !== '' && !isNaN(el.value)) el.value = Number(el.value).toFixed(2); };
+['#f-amt', '#f-owe'].forEach(s => $(s).addEventListener('blur', e => { fmtMoneyInput(e.target); chargeSummary(); }));
 form.addEventListener('input', e => { if (['amount', 'f-owe'].includes(e.target.name || e.target.id)) chargeSummary(); });
 form.addEventListener('change', e => {
   if (e.target.name === 'repeat' || e.target.name === 'date') repeatHint();
+  if (e.target.name?.startsWith('a-')) return assignItems(e.target);
+  if (e.target.name === 'paid_by' || e.target.name === 'split') renderItemSplit();
   if (e.target.name === 'split') {
-    $('#f-owe').hidden = e.target.value !== 'custom';
+    $('#owe-custom').hidden = e.target.value !== 'custom';
     if (e.target.value === 'custom') { $('#f-owe').value ||= (Number(form.amount.value || 0) / 2).toFixed(2); $('#f-owe').focus(); }
   }
   chargeSummary();
@@ -263,7 +530,7 @@ $('#expense-save').onclick = async e => {
   e.preventDefault();
   if (!form.reportValidity()) return;
   const { payer, debtor, total, owed, mode } = chargeTerms();
-  if (owed > total) return $('#expense-error').textContent = `${debtor.id === me ? 'You' : debtor.name} can't owe more than the total.`;
+  if (owed > total) return $('#expense-error').textContent = `${who(debtor.id, true)} can't owe more than the ${money(total)} total. Lower the custom amount.`;
   try {
     await act('POST', '/api/expenses', {
       description: form.description.value, amount: form.amount.value, date: form.date.value, paid_by: payer,
@@ -273,7 +540,7 @@ $('#expense-save').onclick = async e => {
     });
     dlg.close();
     showTab('money');
-    toast(form.repeat.value === 'once' ? `Charged ${money(owed)}` : 'Recurring charge set up');
+    toast(form.repeat.value === 'once' ? (isMe(payer) ? `Charged ${name(debtor.id)} ${money(owed)}` : `${does(debtor.id, 'owe')} ${who(payer)} ${money(owed)}`) : 'Recurring charge set up');
   } catch (err) { $('#expense-error').textContent = err.message; }
 };
 $('#new-expense').onclick = () => openExpense();
@@ -321,12 +588,12 @@ $('#tab-money').addEventListener('click', e => {
   if (e.target.closest('.mark-paid')) return setPaid(x, true);
   const { debtor, owed } = charge(x);
   $('#detail-title').textContent = x.description;
-  $('#detail-sub').textContent = `${name(x.paid_by)} paid ${money(x.amount_cents)} · ${new Date(x.date + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
-  $('#detail-body').innerHTML = (x.receipt ? `<a href="/receipts/${x.receipt}" target="_blank"><img class="receipt-thumb" src="/receipts/${x.receipt}" alt="Receipt"></a>` : '')
-    + `<div class="charge-summary ${x.paid_at ? 'is-paid' : ''}"><span>${debtor.id === me ? 'You owe' : `${esc(debtor.name)} owes`} ${x.paid_by === me ? 'you' : esc(name(x.paid_by))}</span>
+  $('#detail-sub').textContent = `${who(x.paid_by, true)} paid ${money(x.amount_cents)} · ${new Date(x.date + 'T12:00').toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
+  $('#detail-body').innerHTML = (x.receipt ? `<a href="/receipts/${x.receipt}" target="_blank" aria-label="Open the receipt photo"><img class="receipt-thumb" src="/receipts/${x.receipt}" alt="Receipt photo"></a>` : '')
+    + `<div class="charge-summary ${x.paid_at ? 'is-paid' : ''}"><span>${esc(does(debtor.id, 'owe'))} ${esc(who(x.paid_by))}</span>
         <strong>${money(owed)}</strong><span class="state">${x.paid_at ? `Paid ${fmtDay(x.paid_at.slice(0, 10))}` : 'Unpaid'}</span></div>`
     + (x.items?.length ? `<details class="items"><summary>${x.items.length} items</summary><ul>${x.items.map(i =>
-      `<li><span>${esc(i.name)}</span><span>$${Number(i.price).toFixed(2)}</span></li>`).join('')}</ul></details>` : '');
+      `<li><span>${esc(i.name)}${i.assign ? ` <span class="tag tag-${i.assign}">${i.assign === 'shared' ? 'Split' : esc(who(i.assign === 'payer' ? x.paid_by : debtor.id, true))}</span>` : ''}</span><span>$${Number(i.price).toFixed(2)}</span></li>`).join('')}</ul></details>` : '');
   $('#detail-paid').innerHTML = x.paid_at ? 'Mark unpaid' : `${icon('check')}Mark paid`;
   $('#detail-paid').hidden = !owed;
   const d = $('#detail-dialog');
@@ -361,12 +628,26 @@ function fitImage(file, min = 1600, max = 2000) {
   });
 }
 
+// One scan view at a time: the picker (idle), the progress card (reading) or the recovery card (error).
+let scanState = 'idle';
+function setScanState(state) {
+  scanState = state;
+  $('#scan-drop').hidden = $('#manual-entry').hidden = state !== 'idle';
+  $('#scan-status').hidden = state === 'idle';
+  $('#tab-scan').dataset.state = state;
+}
+$('#scan-status').addEventListener('click', e => {
+  if (e.target.closest('#scan-retry')) $('#scan-file').click();
+  if (e.target.closest('#scan-manual')) { setScanState('idle'); openExpense(); }
+});
+
 $('#scan-file').onchange = async e => {
   const file = e.target.files[0]; if (!file) return;
   e.target.value = '';
   const status = $('#scan-status');
-  const dataUrl = await fitImage(file);
-  status.hidden = false;
+  let dataUrl;
+  try { dataUrl = await fitImage(file); } catch { return scanFailed("That file isn't a photo we can open."); }
+  setScanState('reading');
   const t0 = Date.now();
   status.innerHTML = `<img src="${dataUrl}" alt="">
     <div class="status-line"><svg class="i spin"><use href="#i-loader"/></svg><span>Reading the receipt…</span><span id="scan-secs" class="muted" style="margin-left:auto">0s</span></div>
@@ -379,8 +660,8 @@ $('#scan-file').onchange = async e => {
     $('#scan-bar').style.width = (95 * (1 - Math.exp(-s / 40))) + '%';
   }, 1000);
   try {
-    const r = await api('POST', '/api/receipts/scan', { image: dataUrl });
-    status.hidden = true;
+    const r = await api('POST', '/api/receipts/scan', { image: dataUrl, scanner: me });
+    setScanState('idle');
     showTab('scan');
     openExpense({
       description: r.merchant || 'Groceries', amount: Number(r.total).toFixed(2),
@@ -388,42 +669,40 @@ $('#scan-file').onchange = async e => {
       subtotal: r.subtotal, tax: r.tax, warnings: r.warnings, transcript: r.transcript,
     });
   } catch (err) {
-    status.innerHTML = `<div class="warn">${icon('alert')}<span>Couldn't read that receipt: ${esc(err.message)}</span></div>`;
+    scanFailed(err.message);
   } finally { clearInterval(tick); }
 };
-
-// ---------- notes ----------
-let noteTimer;
-$('#notes').oninput = () => {
-  $('#notes-meta').textContent = 'Saving…';
-  clearTimeout(noteTimer);
-  noteTimer = setTimeout(async () => {
-    const { version } = await api('PUT', '/api/notes', { body: $('#notes').value, updated_by: me });
-    S.version = version;
-    S.notes = { body: $('#notes').value, updated_by: me, updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') };
-    $('#notes-meta').textContent = 'Saved';
-  }, 600);
-};
+function scanFailed(reason) {
+  setScanState('error');
+  showTab('scan');
+  $('#scan-status').innerHTML = `<div class="warn">${icon('alert')}<div><strong>Couldn't read that receipt</strong>
+      <p>${esc(reason)}</p><p>Try a clearer photo: flat, well lit, the whole receipt in frame. Or enter the charge by hand.</p></div></div>
+    <div class="scan-actions">
+      <button type="button" id="scan-retry" class="btn">${icon('camera')}Try another photo</button>
+      <button type="button" id="scan-manual" class="btn" data-variant="outline">${icon('pencil')}Enter by hand</button>
+    </div>`;
+  $('#scan-retry').focus();
+}
 
 // ---------- setup / who am I ----------
 function openWho() {
   const d = $('#who-dialog');
   const setup = needsSetup();
   $('#who-title').textContent = setup ? 'Welcome to Roomies' : "Who's using this phone?";
-  $('#who-sub').textContent = setup ? 'Shared groceries, expenses and notes for two.' : 'Switch any time from the tab bar.';
+  $('#who-sub').textContent = setup ? 'Shared groceries, charges and a notes board for two.' : 'Switch any time from the top-right.';
   if (setup) {
     $('#who-body').innerHTML = `
       <div class="field"><label class="label" for="n-me">Your name</label><input id="n-me" class="input" value="${esc(S.people[0].name)}" autocomplete="given-name" required></div>
       <div class="field"><label class="label" for="n-them">Your roommate's name</label><input id="n-them" class="input" placeholder="e.g. Hudson" required></div>`;
-    $('#who-footer').innerHTML = `<button value="setup" class="btn" style="width:100%">Get started</button>`;
+    $('#who-footer').innerHTML = `<button value="setup" class="btn wide">Get started</button>`;
   } else {
-    $('#who-body').innerHTML = `<div class="who-list">${S.people.map(p => `<button value="${p.id}" class="btn" ${p.id === me ? "" : `data-variant="outline"`}>
-        <span class="avatar-btn">${esc(p.name[0].toUpperCase())}</span>${esc(p.name)}</button>`).join('')}</div>
-      <details class="items"><summary>Change names</summary>
-        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
-          ${S.people.map(p => `<input class="input" data-pid="${p.id}" value="${esc(p.name)}" aria-label="Name">`).join('')}
+    $('#who-body').innerHTML = `<div class="who-list">${S.people.map(p => `<button value="${p.id}" class="btn" ${p.id === me ? 'aria-current="true"' : `data-variant="outline"`}>
+        <span class="avatar-btn" data-person="${pnum(p.id)}" aria-hidden="true">${esc(p.name[0].toUpperCase())}</span>${esc(p.name)}${p.id === me ? '<span class="who-current">This phone</span>' : ''}</button>`).join('')}</div>
+      <details class="items rename"><summary>${icon('pencil')}Change names</summary>
+        <div class="rename-body">
+          ${S.people.map((p, i) => `<div class="field"><label class="label" for="rn-${p.id}">Person ${i + 1}</label><input id="rn-${p.id}" class="input" data-pid="${p.id}" value="${esc(p.name)}" autocomplete="off"></div>`).join('')}
           <button value="rename" class="btn" data-variant="outline">Save names</button></div></details>`;
-    $('#who-footer').innerHTML = '';
+    $('#who-footer').innerHTML = me ? `<button value="close" class="btn" data-variant="outline">Close</button>` : '';
   }
   d.onclose = async () => {
     const v = d.returnValue;

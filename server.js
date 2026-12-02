@@ -48,6 +48,25 @@ db.exec(`
     updated_at TEXT
   );
   INSERT OR IGNORE INTO notes (id) VALUES (1);
+  -- Household info both roommates need at a glance. Stored in plaintext on purpose: it's shown in full.
+  CREATE TABLE IF NOT EXISTS house (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    address TEXT NOT NULL DEFAULT '',
+    wifi_ssid TEXT NOT NULL DEFAULT '',
+    wifi_password TEXT NOT NULL DEFAULT '',
+    wifi_security TEXT NOT NULL DEFAULT 'WPA'
+  );
+  INSERT OR IGNORE INTO house (id) VALUES (1);
+  -- The notes board: individual sticky notes, optionally with a day to be reminded on.
+  CREATE TABLE IF NOT EXISTS stickies (
+    id INTEGER PRIMARY KEY,
+    body TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT 'yellow',
+    author INTEGER REFERENCES people(id),
+    due_date TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 db.exec(`
   CREATE TABLE IF NOT EXISTS recurring (
@@ -69,6 +88,12 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('expenses') WHERE name = 'paid_
   db.exec('ALTER TABLE expenses ADD COLUMN paid_at TEXT');
   db.exec("UPDATE expenses SET paid_at = created_at WHERE kind = 'settle'"); // old-style settlements
 }
+// The old single shared notepad becomes the first sticky note.
+if (!db.prepare('SELECT COUNT(*) n FROM stickies').get().n) {
+  const old = db.prepare('SELECT body, updated_by FROM notes WHERE id = 1').get();
+  if (old?.body.trim()) db.prepare('INSERT INTO stickies (body, author) VALUES (?, ?)').run(old.body.trim(), old.updated_by);
+}
+const STICKY_COLORS = ['yellow', 'pink', 'blue', 'green', 'orange', 'purple'];
 // Who wants the item: a person id, or NULL for "both of us".
 if (!db.prepare("SELECT 1 FROM pragma_table_info('groceries') WHERE name = 'for_person'").get())
   db.exec('ALTER TABLE groceries ADD COLUMN for_person INTEGER REFERENCES people(id)');
@@ -155,6 +180,8 @@ function state() {
       WHERE done = 0 OR done_at > datetime('now', '-2 days')
       ORDER BY done, id DESC`).all(),
     notes: db.prepare('SELECT body, updated_by, updated_at FROM notes WHERE id = 1').get(),
+    stickies: db.prepare(`SELECT * FROM stickies ORDER BY due_date IS NULL, due_date, updated_at DESC`).all(),
+    house: db.prepare('SELECT address, wifi_ssid, wifi_password, wifi_security FROM house WHERE id = 1').get(),
     recurring: db.prepare('SELECT * FROM recurring ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
     model: VISION_MODEL,
   };
@@ -239,6 +266,63 @@ async function scanReceipt(b64) {
   return r;
 }
 
+// Third pass: group items into a few categories and guess what roommates would
+// split. Anything on the shared grocery list is shared; anything on one person's
+// list is theirs. Everything else defaults to whoever paid unless the model
+// recognizes a household staple.
+// Compact on purpose: item numbers instead of one object per item keeps the
+// model's output short, which is most of the time on a long receipt.
+const SORT_SCHEMA = {
+  type: 'object',
+  properties: {
+    groups: { type: 'array', items: { type: 'object', properties: { category: { type: 'string' }, items: { type: 'array', items: { type: 'integer' } } }, required: ['category', 'items'] } },
+    shared: { type: 'array', items: { type: 'integer' } },
+    matches: { type: 'array', items: { type: 'object', properties: { item: { type: 'integer' }, entry: { type: 'integer' } }, required: ['item', 'entry'] } },
+  },
+  required: ['groups', 'shared', 'matches'],
+};
+
+async function sortItems(items, { scanner } = {}) {
+  const list = db.prepare(`SELECT id, name, for_person FROM groceries
+    WHERE done = 0 OR done_at > datetime('now', '-2 days') ORDER BY id`).all();
+  const whose = g => g.for_person == null ? 'shared' : g.for_person === scanner ? 'the shopper' : 'the roommate';
+  const out = new Map(); // item number -> { category, shared, list }
+  try {
+    const r = JSON.parse(await ollama({
+      content: 'Two roommates share a kitchen. One of them bought these items:\n' +
+        items.map((it, n) => `${n}. ${it.name}`).join('\n') +
+        '\n\nTheir grocery list:\n' + (list.length ? list.map((g, n) => `${n}. ${g.name} (wanted by: ${whose(g)})`).join('\n') : '(empty)') +
+        '\n\nReturn:\n' +
+        '- "groups": every item number placed in exactly one category with a short plural name such as Produce, Dairy & eggs, Meat, Bakery, Pantry, Spices, ' +
+        'Snacks, Drinks, Frozen, Alcohol, Cleaning, Paper goods, Toiletries, Household. Use as few categories as possible; all herbs, spices and seasonings go in "Spices".\n' +
+        '- "shared": the item numbers roommates would normally split: cleaning supplies, paper towels, toilet paper, trash bags, dish and laundry soap, ' +
+        'cooking oil, salt, pepper, spices, condiments, and kitchen basics like eggs, milk, butter, flour, sugar. ' +
+        'Leave out snacks, drinks, alcohol, ready meals, personal care and food one person would eat on their own.\n' +
+        '- "matches": {item, entry} pairs where a bought item is the same thing as a grocery list entry (any brand or size). Most items are not on the list.',
+    }, { format: SORT_SCHEMA }));
+    for (const g of r.groups) for (const n of g.items) out.set(n, { category: g.category });
+    for (const n of r.shared) if (out.has(n)) out.get(n).shared = true;
+    for (const m of r.matches) if (out.has(m.item)) out.get(m.item).list = m.entry;
+  } catch (e) { console.warn('sorting items failed:', e.message); }
+  // Keep a category coherent: if most of it is shared (or personal), all of it is.
+  // Spices shouldn't come back 14 shared and 1 not. List matches still win below.
+  const cats = Map.groupBy([...out.values()], o => o.category);
+  for (const group of cats.values()) {
+    const shared = group.filter(o => o.shared).length / group.length;
+    if (shared >= 2 / 3 || shared <= 1 / 3) for (const o of group) o.shared = shared >= 2 / 3;
+  }
+  // The model over-matches ("Gatorade" -> "eggs"), so a match needs a shared word.
+  const words = s => String(s).toLowerCase().match(/[a-z]{3,}/g)?.map(w => w.replace(/(es|s)$/, '')) || [];
+  const sameThing = (item, g) => { const a = words(item); return words(g).some(w => a.some(x => x.startsWith(w) || w.startsWith(x))); };
+  const titled = s => s ? s[0].toUpperCase() + s.slice(1) : 'Other';
+  return items.map((it, n) => {
+    const o = out.get(n) || {};
+    const g = list[o.list] && sameThing(it.name, list[o.list].name) ? list[o.list] : null;
+    const assign = g ? (g.for_person == null ? 'shared' : g.for_person === scanner ? 'payer' : 'other') : o.shared ? 'shared' : 'payer';
+    return { ...it, category: titled(String(o.category || '').trim()), assign, ...(g ? { grocery_id: g.id } : {}) };
+  });
+}
+
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -286,6 +370,9 @@ const routes = {
       body.description.trim(), amount, Number(body.paid_by), JSON.stringify(shares),
       body.kind === 'settle' ? 'settle' : 'expense', date,
       body.receipt || null, body.items ? JSON.stringify(body.items) : null);
+    // Whatever the receipt shows was bought comes off the grocery list.
+    const got = db.prepare("UPDATE groceries SET done = 1, done_at = datetime('now') WHERE id = ? AND done = 0");
+    for (const i of body.items || []) if (i.grocery_id) got.run(i.grocery_id);
     bump();
   },
 
@@ -319,6 +406,27 @@ const routes = {
       .run(body.done ? 1 : 0, body.done ? 1 : 0, id);
     bump();
   },
+  'POST /api/stickies': ({ body }) => {
+    const text = String(body.body ?? '').trim();
+    if (!text) throw Object.assign(new Error('Write something on the note first'), { code: 400 });
+    db.prepare('INSERT INTO stickies (body, color, author, due_date) VALUES (?, ?, ?, ?)').run(
+      text, STICKY_COLORS.includes(body.color) ? body.color : 'yellow', body.author ?? null, body.due_date || null);
+    bump();
+  },
+  'PATCH /api/stickies/:id': ({ id, body }) => {
+    const text = String(body.body ?? '').trim();
+    if (!text) throw Object.assign(new Error('Write something on the note first'), { code: 400 });
+    db.prepare("UPDATE stickies SET body = ?, color = ?, due_date = ?, updated_at = datetime('now') WHERE id = ?").run(
+      text, STICKY_COLORS.includes(body.color) ? body.color : 'yellow', body.due_date || null, id);
+    bump();
+  },
+  'DELETE /api/stickies/:id': ({ id }) => { db.prepare('DELETE FROM stickies WHERE id = ?').run(id); bump(); },
+  'PUT /api/house': ({ body }) => {
+    const sec = ['WPA', 'WEP', 'nopass'].includes(body.wifi_security) ? body.wifi_security : 'WPA';
+    db.prepare('UPDATE house SET address = ?, wifi_ssid = ?, wifi_password = ?, wifi_security = ? WHERE id = 1')
+      .run(String(body.address ?? '').trim(), String(body.wifi_ssid ?? '').trim(), String(body.wifi_password ?? ''), sec);
+    bump();
+  },
   'PUT /api/notes': ({ body }) => {
     db.prepare("UPDATE notes SET body = ?, updated_by = ?, updated_at = datetime('now') WHERE id = 1")
       .run(String(body.body ?? ''), body.updated_by ?? null);
@@ -338,6 +446,7 @@ const routes = {
     const result = process.env.SCAN_FIXTURE
       ? await new Promise(r => setTimeout(() => r(JSON.parse(fs.readFileSync(process.env.SCAN_FIXTURE, 'utf8'))), 4000))
       : await scanReceipt(b64);
+    if (!result.items.every(i => i.assign)) result.items = await sortItems(result.items, { scanner: Number(body.scanner) || null });
     console.log(`scanned ${file} in ${((Date.now() - t) / 1000).toFixed(1)}s: ${result.merchant} $${result.total}`);
     return { receipt: file, seconds: (Date.now() - t) / 1000, ...result };
   },

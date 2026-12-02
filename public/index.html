@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f8f8fc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b14" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,13 +14,21 @@
 <link rel="icon" href="/icons/icon-192.png">
 <title>Roomies</title>
 <script>
-  // Basecoat (shadcn) switches themes with a .dark class.
+  // Basecoat (shadcn) switches themes with a .dark class. Each device picks system / light / dark.
   const mq = matchMedia('(prefers-color-scheme: dark)');
-  const theme = () => document.documentElement.classList.toggle('dark', mq.matches);
-  theme(); mq.addEventListener('change', theme);
+  const themePref = () => { try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; } };
+  const applyTheme = () => {
+    const p = themePref(), dark = p === 'dark' || (p === 'system' && mq.matches);
+    document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+    document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = dark ? '#0b0b14' : '#f8f8fc'; m.removeAttribute('media'); });
+  };
+  applyTheme(); mq.addEventListener('change', applyTheme);
 </script>
 <link rel="stylesheet" href="/vendor/basecoat.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/form.css">
+<link rel="stylesheet" href="/desktop.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -28,6 +36,14 @@
     <symbol id="i-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
     <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"/><path d="M15 3v6h6"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
@@ -38,6 +54,7 @@
     <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
     <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-check-all" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
   </defs>
@@ -45,6 +62,10 @@
 
 <header class="top">
   <h1 id="title">List</h1>
+  <div class="top-actions">
+    <button id="theme-toggle" class="btn theme-toggle" data-variant="ghost" data-size="icon"></button>
+    <button id="who" class="who-chip"><span class="avatar-btn" aria-hidden="true"></span><span id="who-name">You</span><span class="sr-only">, switch person</span></button>
+  </div>
 </header>
 
 <main>
@@ -55,12 +76,12 @@
         <input id="grocery-input" class="input" placeholder="Add an item…" autocomplete="off" enterkeyhint="done" aria-label="Item">
         <button class="btn" data-size="icon" aria-label="Add"><svg class="i"><use href="#i-plus"/></svg></button>
       </div>
-      <div id="for-picker" class="pills" role="radiogroup" aria-label="Who wants it"></div>
+      <div id="for-picker" class="pills" role="radiogroup" aria-label="Who it's for"></div>
     </form>
     <div id="grocery-groups"></div>
     <div id="grocery-empty" class="empty-state" hidden>
       <svg class="i lg"><use href="#i-cart"/></svg>
-      <h3>The list is empty</h3>
+      <h2>The list is empty</h2>
       <p>Add what you need and it shows up on both phones.</p>
     </div>
   </section>
@@ -86,7 +107,7 @@
     </div>
     <div id="expense-empty" class="empty-state" hidden>
       <svg class="i lg"><use href="#i-wallet"/></svg>
-      <h3>No charges yet</h3>
+      <h2>No charges yet</h2>
       <p>Charge your roommate for a shared expense, or scan a receipt.</p>
     </div>
   </section>
@@ -104,9 +125,16 @@
   </section>
 
   <!-- Notes -->
+  <section id="tab-home" class="tab">
+    <div class="group house">
+      <div class="group-head"><h2>Address &amp; Wi-Fi</h2><button id="house-edit" class="btn" data-variant="ghost" data-size="sm">Edit</button></div>
+      <div id="house" class="house-cards"></div>
+    </div>
+  </section>
+
   <section id="tab-notes" class="tab">
-    <textarea id="notes" class="textarea notes" placeholder="Wifi password, chore rotation, landlord's number…"></textarea>
-    <p id="notes-meta" class="muted small"></p>
+    <div class="group-head"><h2>Board</h2><span id="sticky-count" class="count"></span></div>
+    <div id="board" class="board"></div>
   </section>
 </main>
 
@@ -115,10 +143,10 @@
   <button data-tab="money"><svg class="i"><use href="#i-wallet"/></svg><span>Money</span></button>
   <button data-tab="scan" class="scan-tab" aria-label="Scan"><svg class="i"><use href="#i-camera"/></svg></button>
   <button data-tab="notes"><svg class="i"><use href="#i-note"/></svg><span>Notes</span></button>
-  <button id="who" aria-label="Switch person"><span class="avatar-btn"></span><span id="who-name">You</span></button>
+  <button data-tab="home"><svg class="i"><use href="#i-home"/></svg><span>Home</span></button>
 </nav>
 
-<!-- Expense editor -->
+<!-- Expense editor: amount first, then what / who / how much, then when; the summary is the payoff. -->
 <dialog id="expense-dialog" class="dialog" aria-labelledby="expense-title">
   <form id="expense-form" method="dialog">
     <header>
@@ -126,27 +154,33 @@
       <p id="expense-sub"></p>
     </header>
     <section>
-      <div id="expense-warnings"></div>
-      <div class="field"><label class="label" for="f-desc">What for</label><input id="f-desc" name="description" class="input" required autocomplete="off"></div>
-      <div class="row2">
-        <div class="field"><label class="label" for="f-amt">Total paid</label><input id="f-amt" name="amount" class="input" type="number" step="0.01" min="0.01" inputmode="decimal" required></div>
-        <div class="field"><label class="label" for="f-date">Date</label><input id="f-date" name="date" class="input" type="date" required></div>
+      <div class="money-hero">
+        <label class="label" for="f-amt">Total paid</label>
+        <div class="money-input"><span class="cur" aria-hidden="true">$</span><input id="f-amt" name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="0.00" required autocomplete="off"></div>
       </div>
-      <div class="field"><span class="label">Who paid</span><div id="paid-picker" class="pills"></div></div>
-      <div class="field"><span class="label" id="owe-label">They owe</span><div id="split-picker" class="pills"></div>
-        <input id="f-owe" class="input" type="number" step="0.01" min="0" inputmode="decimal" aria-labelledby="owe-label" placeholder="Amount they owe" hidden></div>
-      <div id="charge-summary" class="charge-summary" aria-live="polite"></div>
-      <div class="field" id="repeat-field"><span class="label">Repeats</span><div id="repeat-picker" class="pills"></div>
-        <p id="repeat-hint" class="muted small" style="margin:0"></p></div>
-      <details id="expense-items" class="items" hidden>
-        <summary></summary>
-        <ul></ul>
-      </details>
-      <p id="expense-error" class="error"></p>
+      <div id="expense-warnings"></div>
+      <div class="field"><label class="label" for="f-desc">What for</label><input id="f-desc" name="description" class="input" required autocomplete="off" placeholder="Groceries, rent, internet…"></div>
+      <div class="field"><span class="label" id="paid-label">Who paid</span><div id="paid-picker" class="pills" role="radiogroup" aria-labelledby="paid-label"></div></div>
+      <div class="field"><span class="label" id="owe-label">How much they owe</span><div id="split-picker" class="pills" role="radiogroup" aria-labelledby="owe-label"></div>
+        <div id="owe-custom" class="money-input sm" hidden><span class="cur" aria-hidden="true">$</span><input id="f-owe" type="number" step="0.01" min="0" inputmode="decimal" aria-labelledby="owe-label" placeholder="0.00" autocomplete="off"></div>
+        <p id="owe-hint" class="muted small hint"></p></div>
+      <div id="item-split" class="item-split" hidden></div>
+      <div class="field"><label class="label" for="f-date">Date</label><input id="f-date" name="date" class="input" type="date" required></div>
+      <div class="field" id="repeat-field"><span class="label" id="repeat-label">Repeats</span><div id="repeat-picker" class="pills" role="radiogroup" aria-labelledby="repeat-label"></div>
+        <p id="repeat-hint" class="muted small hint"></p></div>
+      <div id="expense-receipt" class="receipt-block" hidden>
+        <div id="expense-receipt-img"></div>
+        <details id="expense-items" class="items">
+          <summary></summary>
+          <ul></ul>
+        </details>
+      </div>
+      <p id="expense-error" class="error" role="alert"></p>
     </section>
+    <div id="charge-summary" class="charge-summary" aria-live="polite"></div>
     <footer>
       <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
-      <button id="expense-save" value="save" class="btn">Save</button>
+      <button id="expense-save" value="save" class="btn">Save charge</button>
     </footer>
   </form>
 </dialog>
@@ -157,7 +191,7 @@
     <header><h2 id="detail-title"></h2><p id="detail-sub"></p></header>
     <section id="detail-body"></section>
     <footer>
-      <button value="delete" class="btn" data-variant="ghost" style="color:var(--destructive)"><svg class="i"><use href="#i-trash"/></svg>Delete</button>
+      <button value="delete" class="btn danger-ghost" data-variant="ghost"><svg class="i"><use href="#i-trash"/></svg>Delete</button>
       <button value="close" class="btn" data-variant="outline">Close</button>
       <button value="toggle-paid" id="detail-paid" class="btn"></button>
     </footer>
@@ -165,6 +199,41 @@
 </dialog>
 
 <!-- Setup / who are you -->
+<!-- Sticky note editor -->
+<dialog id="sticky-dialog" class="dialog sticky-dialog" aria-labelledby="sticky-title">
+  <form id="sticky-form" method="dialog">
+    <header><h2 id="sticky-title">New note</h2></header>
+    <section>
+      <textarea id="s-body" name="body" class="sticky-paper" rows="6" placeholder="Leave a note or a reminder…" aria-label="Note"></textarea>
+      <div class="field"><span class="label" id="s-color-label">Color</span><div id="s-colors" class="swatches" role="radiogroup" aria-labelledby="s-color-label"></div></div>
+      <div class="field"><label class="label" for="s-due">Remind us on <span class="muted">(optional)</span></label><input id="s-due" name="due_date" type="date" class="input"></div>
+      <p id="sticky-error" class="error"></p>
+    </section>
+    <footer>
+      <button value="delete" id="sticky-delete" class="btn danger-ghost" data-variant="ghost">Peel off</button>
+      <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
+      <button value="save" id="sticky-save" class="btn">Stick it up</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Home info editor -->
+<dialog id="house-dialog" class="dialog" aria-labelledby="house-title">
+  <form id="house-form" method="dialog">
+    <header><h2 id="house-title">Home info</h2><p>Shown in full to both of you, so keep it to what you'd write on the fridge.</p></header>
+    <section>
+      <div class="field"><label class="label" for="h-address">Address</label><textarea id="h-address" name="address" class="textarea" rows="3" autocomplete="street-address"></textarea></div>
+      <div class="field"><label class="label" for="h-ssid">Wi-Fi network</label><input id="h-ssid" name="wifi_ssid" class="input" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label class="label" for="h-pass">Wi-Fi password</label><input id="h-pass" name="wifi_password" class="input" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><span class="label" id="h-sec-label">Security</span><div id="h-sec" class="pills" role="radiogroup" aria-labelledby="h-sec-label"></div></div>
+    </section>
+    <footer>
+      <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
+      <button value="save" class="btn">Save</button>
+    </footer>
+  </form>
+</dialog>
+
 <dialog id="who-dialog" class="dialog" aria-labelledby="who-title">
   <form id="who-form" method="dialog">
     <header><h2 id="who-title"></h2><p id="who-sub"></p></header>
@@ -175,6 +244,7 @@
 
 <div id="toast" class="toast-lite" role="status" aria-live="polite"></div>
 
+<script src="/vendor/qrcode.min.js"></script>
 <script src="/app.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
 </body>

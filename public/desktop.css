@@ -1,0 +1,76 @@
+/* Desktop and tablet shell.
+   The phone layout stays untouched below 768px. From 768px up, the header and
+   content share one centered column, and the tab bar becomes a floating dock. */
+
+@media (min-width: 768px) {
+  :root {
+    --col: 640px;           /* the one column everything aligns to */
+    --col-pad: 20px;        /* inner gutter, same as phone */
+    --dock-w: 400px;
+    --dock-h: 64px;
+    --dock-gap: 24px;       /* the dock's lift off the bottom edge */
+  }
+
+  /* Header: full-width blurred bar, but the title sits on the column's edge. */
+  .top {
+    padding: calc(env(safe-area-inset-top) + 48px)
+             max(var(--col-pad), calc((100% - var(--col)) / 2 + var(--col-pad)))
+             16px;
+  }
+  .top h1 {
+    font-family: var(--font-display, inherit);
+    font-size: var(--text-display, 40px);
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+  }
+
+  main {
+    max-width: var(--col);
+    padding: 8px var(--col-pad) calc(var(--dock-h) + var(--dock-gap) + 48px);
+  }
+
+  /* Floating dock */
+  .tabbar {
+    left: 50%;
+    right: auto;
+    bottom: calc(var(--dock-gap) + env(safe-area-inset-bottom));
+    width: var(--dock-w);
+    height: var(--dock-h);
+    padding: 0 6px;
+    translate: -50% 0;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--card, var(--background)) 78%, transparent);
+    -webkit-backdrop-filter: saturate(1.8) blur(20px);
+    backdrop-filter: saturate(1.8) blur(20px);
+    box-shadow: var(--shadow-lg, 0 1px 2px rgb(0 0 0 / .06), 0 12px 32px -8px rgb(0 0 0 / .18));
+  }
+  .tabbar button:not(.scan-tab) {
+    height: 52px;
+    margin: 0 2px;
+    border-radius: 999px;
+    transition: color .15s, background-color .15s;
+  }
+  .tabbar button:not(.scan-tab):hover { color: var(--foreground); background: color-mix(in oklab, var(--muted) 60%, transparent); }
+  .tabbar button.active:not(.scan-tab) { background: var(--muted); }
+  .tabbar .scan-tab {
+    width: 52px;
+    height: 52px;
+    box-shadow: var(--shadow-md, 0 6px 16px -4px rgb(0 0 0 / .28));
+    transition: transform .15s, box-shadow .15s;
+  }
+  .tabbar .scan-tab:hover { transform: translateY(-1px); box-shadow: var(--shadow-lg, 0 10px 24px -6px rgb(0 0 0 / .32)); }
+  .tabbar .scan-tab:active { transform: scale(.94); }
+
+  /* Toast clears the dock */
+  .toast-lite { bottom: calc(var(--dock-h) + var(--dock-gap) + 16px + env(safe-area-inset-bottom)); }
+
+  /* Empty states sit in the upper-middle of the canvas, not hugging the header */
+  .empty-state { padding-top: max(48px, 12vh); padding-bottom: 48px; }
+
+  /* Notes fill the column down to the dock */
+  .notes { min-height: calc(100dvh - 330px); }
+
+  /* Dialogs: comfortable reading width */
+  .dialog > * { max-width: 520px; }
+}
