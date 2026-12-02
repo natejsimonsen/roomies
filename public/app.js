@@ -29,7 +29,7 @@ const pnum = id => S.people.findIndex(p => p.id === Number(id)) + 1;
 const peopleMeFirst = () => [...S.people].sort((a, b) => isMe(b.id) - isMe(a.id));
 
 async function api(method, url, body) {
-  const res = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const res = await fetch(url, { method, headers: { 'content-type': 'application/json', 'x-person': me ?? '' }, body: body && JSON.stringify(body) });
   const out = await res.json();
   if (!res.ok) throw new Error(out.error || res.statusText);
   return out;
@@ -56,7 +56,7 @@ function ago(sqlTime) {
 }
 
 // ---------- rendering ----------
-const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games' };
+const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games', history: 'History' };
 
 function render() {
   $('#who .avatar-btn').textContent = me ? name(me)[0].toUpperCase() : '?';
@@ -67,6 +67,7 @@ function render() {
   renderNotes();
   renderHouse();
   renderGames();
+  if ($('#tab-history').classList.contains('active')) loadHistory(true);
 }
 
 function renderGroceries() {
@@ -282,7 +283,7 @@ function openSticky(note) {
   d.onclose = async () => {
     if (d.returnValue === 'delete') {
       await act('DELETE', `/api/stickies/${note.id}`);
-      return toast('Note peeled off', () => act('POST', '/api/stickies', note));
+      return toast('Note peeled off', () => act('POST', '/api/restore', { table: 'stickies', id: note.id }));
     }
   };
   $('#sticky-save').onclick = async ev => {
@@ -317,15 +318,20 @@ $('#theme-toggle').onclick = () => {
 renderThemeToggle();
 
 // ---------- tabs ----------
+const MODE_HOME = { games: 'list', history: 'home' };
 function showTab(tab) {
   $$('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
   $('#title').textContent = TITLES[tab];
-  $('#games-exit').hidden = tab !== 'games';
+  // Games and History sit outside the tab bar; Done takes you back where they live.
+  $('#mode-exit').hidden = !(tab in MODE_HOME);
+  document.body.classList.toggle('mode-screen', tab in MODE_HOME);
   document.body.classList.toggle('games-mode', tab === 'games');
+  if (tab === 'history' && S) loadHistory(true);
   store.set('tab', tab);
   scrollTo(0, 0);
 }
+$('#mode-exit').onclick = () => showTab(MODE_HOME[store.get('tab')] || 'list');
 $$('.tabbar [data-tab]').forEach(b => b.onclick = () => {
   showTab(b.dataset.tab);
   // The camera button goes straight to the photo picker unless a scan is already running.
@@ -353,7 +359,7 @@ $('#grocery-groups').onclick = async e => {
   const g = S.groceries.find(x => x.id === Number(row.dataset.id));
   if (e.target.closest('.x')) {
     await act('DELETE', `/api/groceries/${g.id}`);
-    toast(`Removed ${g.name}`, () => act('POST', '/api/groceries', { name: g.name, added_by: g.added_by, for_person: g.for_person }));
+    toast(`Removed ${g.name}`, () => act('POST', '/api/restore', { table: 'groceries', id: g.id }));
   } else if (e.target.matches('input[type=checkbox]')) {
     await act('PATCH', `/api/groceries/${g.id}`, { done: e.target.checked });
   }

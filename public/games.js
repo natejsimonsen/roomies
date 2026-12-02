@@ -5,7 +5,7 @@
 // Counts taps outside dialogs and form controls, so ticking off groceries fast never opens it.
 let taps = [];
 document.addEventListener('pointerdown', e => {
-  if (e.button > 0 || document.body.classList.contains('games-mode')) return;
+  if (e.button > 0 || document.body.classList.contains('mode-screen')) return;
   if (e.target.closest('dialog, input, textarea, select, label')) { taps = []; return; }
   const now = e.timeStamp;
   taps = [...taps.filter(t => now - t < 1500), now];
@@ -14,7 +14,6 @@ document.addEventListener('pointerdown', e => {
   showTab('games');
   toast('Games mode ♠');
 });
-$('#games-exit').onclick = () => showTab('list');
 
 // ---------- dates and ranges ----------
 const dayStr = d => d.toLocaleDateString('en-CA');
@@ -66,7 +65,6 @@ function renderGames() {
       <div><span>Streak</span><strong>${streak ? `${streak.n}<small> · ${esc(who(streak.id, true))}</small>` : '–'}</strong></div>
     </div>`;
 
-  renderChart(plays);
 
   $('#games-by-game').hidden = !S.games.length;
   $('#games-list').innerHTML = S.games.map(g => {
@@ -76,7 +74,7 @@ function renderGames() {
     return `<div class="row game-row" data-id="${g.id}">
       <span class="ico">${icon('spade')}</span>
       <div class="grow"><div class="name">${esc(g.name)}</div>
-        <div class="sub">${n ? `${n} played ${when}` : `Not played ${when}`} · ${g.scoring === 'win' ? 'Win or lose' : g.low_wins ? 'Low score wins' : 'Points'}</div></div>
+        <div class="sub">${n ? `${n} played ${when}` : `Not played ${when}`}${g.low_wins && g.scoring === 'points' ? ' · low score wins' : ''}</div></div>
       <div class="record" aria-label="${esc(`${a.name} ${t.w[a.id]}, ${b.name} ${t.w[b.id]}`)}">
         <span class="nums"><b data-person="${pnum(a.id)}">${t.w[a.id]}</b>–<b data-person="${pnum(b.id)}">${t.w[b.id]}</b></span>
         <span class="mini">${n ? `<i data-person="${pnum(a.id)}" style="flex:${t.w[a.id]}"></i><i class="tie" style="flex:${t.ties}"></i><i data-person="${pnum(b.id)}" style="flex:${t.w[b.id]}"></i>` : ''}</span>
@@ -101,7 +99,8 @@ function renderGames() {
   }).join('');
 
   $('#games-empty').hidden = S.games.length > 0;
-  $('#games-chart-group').hidden = !S.games.length;
+  $('#games-cal-group').hidden = !S.games.length;
+  renderCalendar();
   $('#score-game').disabled = !S.games.length;
 }
 
@@ -117,123 +116,73 @@ function currentStreak() {
 
 $('#games-range').onchange = e => { range = e.target.value; store.set('games-range', range); renderGames(); };
 
-// ---------- chart: the running lead ----------
-// One line, one axis: wins(person 1) − wins(person 2), accumulated. Above the
-// zero line is person 1's territory, below is person 2's, so the line reads as a tug-of-war.
-function buckets(plays) {
-  const asc = [...plays].reverse();
-  if (range === 'today') return asc.map((p, i) => ({ label: `Game ${i + 1}`, tick: String(i + 1), plays: [p] }));
-  const out = [];
-  if (range === 'year') {
-    for (let i = 51; i >= 0; i--) {
-      const from = daysAgo(i * 7 + 6), to = daysAgo(i * 7);
-      const d = new Date(from + 'T12:00');
-      // Every other month, so twelve labels don't crowd a phone.
-      out.push({ label: `Week of ${fmtDay(from)}`, tick: d.getDate() <= 7 && d.getMonth() % 2 === 0 ? d.toLocaleDateString(undefined, { month: 'short' }) : '',
-        plays: asc.filter(p => p.date >= from && p.date <= to) });
-    }
-    // The first bucket sweeps up the day or so before the 52 weeks.
-    out[0].plays = asc.filter(p => p.date <= daysAgo(51 * 7));
-    return out;
-  }
-  const n = RANGES[range][1];
-  for (let i = n; i >= 0; i--) {
-    const day = daysAgo(i), d = new Date(day + 'T12:00');
-    out.push({ label: i === 0 ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
-      tick: range === 'week' ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : (i % 7 === 0 ? fmtDay(day) : ''),
-      plays: asc.filter(p => p.date === day) });
-  }
-  return out;
-}
-
-let chartData = null;
-function renderChart(plays) {
-  const box = $('#games-chart');
+// ---------- calendar: who won each day, GitHub-contributions style ----------
+// One square per day for the last year. Color = who won the day (most wins),
+// shade = how many games were played. Tap or hover a day for the blurb underneath.
+let calDay = null;
+function dayResult(date) {
+  const plays = S.plays.filter(p => p.date === date);
+  const { w, ties } = tally(plays);
   const [a, b] = pair();
-  const bs = buckets(plays);
-  $('#games-chart-note').textContent = range === 'today' ? 'game by game' : range === 'year' ? 'by week' : 'by day';
-  if (!plays.length || !bs.length) {
-    chartData = null;
-    box.innerHTML = `<div class="chart-empty">${range === 'today' ? 'Play a game and the race starts here.' : `Nothing played ${RANGE_WORDS[range]}.`}</div>`;
-    return;
+  const winner = w[a.id] > w[b.id] ? a : w[b.id] > w[a.id] ? b : null;
+  return { plays, w, ties, winner, a, b };
+}
+function dayLine(date, r) {
+  if (!r.plays.length) return 'No games';
+  const score = `${r.w[r.a.id]}–${r.w[r.b.id]}${r.ties ? `, ${r.ties} tie${r.ties > 1 ? 's' : ''}` : ''}`;
+  if (!r.winner) return `Even day, ${score}`;
+  const lead = r.winner === r.a ? score : `${r.w[r.b.id]}–${r.w[r.a.id]}${r.ties ? `, ${r.ties} tie${r.ties > 1 ? 's' : ''}` : ''}`;
+  return `${does(r.winner.id, 'win')} the day ${lead}`;
+}
+function renderCalendar() {
+  if (!S.games.length) return;
+  const end = new Date(today() + 'T12:00');
+  const start = new Date(end); start.setDate(start.getDate() - 364 - start.getDay()); // a Sunday, 52-53 weeks back
+  const cells = [], months = [];
+  let col = 0;
+  for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+    const date = dayStr(d);
+    if (d.getDay() === 0 && d > start) col++;
+    if (d.getDate() === 1 || (d.getTime() === start.getTime())) months.push([col, d.toLocaleDateString(undefined, { month: 'short' })]);
+    const r = dayResult(date);
+    const n = r.plays.length;
+    const level = !n ? 0 : n === 1 ? 1 : n <= 3 ? 2 : 3;
+    cells.push(`<button type="button" class="cell${r.plays.length && !r.winner ? ' tie' : ''}" data-date="${date}" data-level="${level}"
+      ${r.winner ? `data-person="${pnum(r.winner.id)}"` : ''} style="grid-row:${d.getDay() + 1};grid-column:${col + 2}"
+      ${date === calDay ? 'aria-pressed="true"' : ''} aria-label="${esc(`${fmtDay(date)}: ${dayLine(date, r)}`)}"></button>`);
   }
-  // Point 0 is the start line (even); each bucket moves the lead.
-  let lead = 0;
-  const pts = [{ lead: 0 }, ...bs.map(bk => { const t = tally(bk.plays); lead += t.w[a.id] - t.w[b.id]; return { ...bk, ...t, lead }; })];
-  const W = Math.max(280, box.clientWidth || 320), H = 184;
-  const pad = { l: 12, r: 36, t: 22, b: 26 };
-  const max = Math.max(2, ...pts.map(p => Math.abs(p.lead)));
-  const x = i => pad.l + (i / (pts.length - 1)) * (W - pad.l - pad.r);
-  const y = v => pad.t + (1 - (v + max) / (2 * max)) * (H - pad.t - pad.b);
-  const y0 = y(0);
-  // Steps, not slopes: the lead only changes when a game ends.
-  const path = pts.map((p, i) => i ? `H${x(i).toFixed(1)}V${y(p.lead).toFixed(1)}` : `M${x(0)},${y(0)}`).join('');
-  const area = `${path}V${y0}H${x(0)}Z`;
-  const last = pts.at(-1);
-  const ticks = pts.map((p, i) => p.tick ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(p.tick)}</text>` : '').join('');
-  const gridV = [max, -max].map(v => `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>`).join('');
-  const endLabel = last.lead === 0 ? 'Even' : `+${Math.abs(last.lead)}`;
-  box.innerHTML = `
-    <div class="chart-legend"><span data-person="${pnum(a.id)}"><i></i>${esc(who(a.id, true))} ahead</span><span data-person="${pnum(b.id)}"><i></i>${esc(who(b.id, true))} ahead</span></div>
-    <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
-      aria-label="${esc(`Running lead ${RANGE_WORDS[range]}: ${last.lead === 0 ? 'even' : `${(last.lead > 0 ? a : b).name} ahead by ${Math.abs(last.lead)}`}`)}">
-      <defs>
-        <clipPath id="clip-a"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath>
-        <clipPath id="clip-b"><rect x="0" y="${y0}" width="${W}" height="${H - y0}"/></clipPath>
-        <linearGradient id="fill-a" x1="0" y1="${y(max)}" x2="0" y2="${y0}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="var(--chart-1)" stop-opacity=".32"/><stop offset="1" stop-color="var(--chart-1)" stop-opacity=".04"/></linearGradient>
-        <linearGradient id="fill-b" x1="0" y1="${y(-max)}" x2="0" y2="${y0}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="var(--chart-2)" stop-opacity=".32"/><stop offset="1" stop-color="var(--chart-2)" stop-opacity=".04"/></linearGradient>
-      </defs>
-      ${gridV}
-      ${[max, -max].filter(v => Math.abs(y(v) - y(last.lead)) > 14).map(v => `<text class="ylab" x="${W - pad.r + 6}" y="${y(v) + 4}">+${max}</text>`).join('')}
-      <path d="${area}" fill="url(#fill-a)" clip-path="url(#clip-a)"/>
-      <path d="${area}" fill="url(#fill-b)" clip-path="url(#clip-b)"/>
-      <line class="zero" x1="${pad.l}" x2="${W - pad.r}" y1="${y0}" y2="${y0}"/>
-      <path class="lead a" d="${path}" clip-path="url(#clip-a)"/>
-      <path class="lead b" d="${path}" clip-path="url(#clip-b)"/>
-      <circle class="end" cx="${x(pts.length - 1)}" cy="${y(last.lead)}" r="4.5" data-side="${last.lead > 0 ? 'a' : last.lead < 0 ? 'b' : ''}"/>
-      <text class="end-label" x="${x(pts.length - 1) + 9}" y="${y(last.lead) + 4}">${endLabel}</text>
-      ${ticks}
-      <line class="cross" x1="0" x2="0" y1="${pad.t - 6}" y2="${H - pad.b}" hidden/>
-      <circle class="hover-dot" r="4.5" hidden/>
-      <rect class="hit" x="0" y="0" width="${W}" height="${H}"/>
-    </svg>
-    <div class="chart-tip" hidden></div>`;
-  chartData = { pts, x, y, a, b };
+  // Drop a month label that would sit on top of the one before it.
+  const labels = months.filter(([c], i) => i === 0 ? months.length < 2 || months[1][0] - c >= 3 : true);
+  $('#games-cal').innerHTML = `<div class="cal-grid" style="--cols:${col + 1}">
+    ${labels.map(([c, m]) => `<span class="cal-month" style="grid-column:${c + 2}">${esc(m)}</span>`).join('')}
+    ${['Mon', 'Wed', 'Fri'].map((l, i) => `<span class="cal-wd" style="grid-row:${i * 2 + 2}">${l}</span>`).join('')}
+    ${cells.join('')}</div>`;
+  const sc = $('#games-cal');
+  sc.scrollLeft = sc.scrollWidth; // today is on the right, like GitHub
+  if (!calDay) calDay = S.plays[0]?.date || today();
+  calBlurb(calDay);
+  const [a, b] = pair();
+  $('#games-cal-legend').innerHTML = `<span data-person="${pnum(a.id)}"><i></i>${esc(who(a.id, true))}</span>
+    <span data-person="${pnum(b.id)}"><i></i>${esc(who(b.id, true))}</span><span><i class="tie"></i>Even</span>
+    <span class="cal-shade">Fewer<i data-level="1"></i><i data-level="2"></i><i data-level="3"></i>More games</span>`;
 }
-
-// Hover/scrub: nearest bucket, crosshair, and what happened in it.
-function chartHover(e) {
-  if (!chartData) return;
-  const svg = $('#games-chart svg'); if (!svg) return;
-  const { pts, x, y, a, b } = chartData;
-  const r = svg.getBoundingClientRect();
-  const px = e.clientX - r.left;
-  let i = 1, best = Infinity;
-  for (let k = 1; k < pts.length; k++) { const d = Math.abs(x(k) - px); if (d < best) { best = d; i = k; } }
-  const p = pts[i];
-  const cross = svg.querySelector('.cross'), dot = svg.querySelector('.hover-dot'), tip = $('#games-chart .chart-tip');
-  cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.hidden = false;
-  dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(p.lead)); dot.dataset.side = p.lead > 0 ? 'a' : p.lead < 0 ? 'b' : ''; dot.hidden = false;
-  const g = range === 'today' && p.plays[0] && game(p.plays[0].game_id);
-  tip.innerHTML = `<div class="tip-head">${esc(p.label)}${g ? ` · ${esc(g.name)}` : ''}</div>
-    ${p.plays.length ? `<div class="tip-row" data-person="${pnum(a.id)}"><i></i>${esc(who(a.id, true))}<b>${p.w[a.id]}</b></div>
-    <div class="tip-row" data-person="${pnum(b.id)}"><i></i>${esc(who(b.id, true))}<b>${p.w[b.id]}</b></div>
-    ${p.ties ? `<div class="tip-row"><i class="tie"></i>Ties<b>${p.ties}</b></div>` : ''}` : '<div class="tip-row muted">No games</div>'}
-    <div class="tip-foot">${p.lead === 0 ? 'Even' : `${esc(who((p.lead > 0 ? a : b).id, true))} +${Math.abs(p.lead)}`}</div>`;
-  tip.hidden = false;
-  const left = Math.min(Math.max(x(i) - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth);
-  tip.style.left = left + 'px';
+function calBlurb(date) {
+  calDay = date;
+  $$('#games-cal .cell[aria-pressed]').forEach(c => c.removeAttribute('aria-pressed'));
+  $(`#games-cal .cell[data-date="${date}"]`)?.setAttribute('aria-pressed', 'true');
+  const r = dayResult(date);
+  const games = [...Map.groupBy(r.plays, p => p.game_id)].map(([gid, ps]) => {
+    const t = tally(ps);
+    return `${esc(game(gid)?.name ?? 'Game')} <span class="muted">${ps.length > 1 ? `${t.w[r.a.id]}–${t.w[r.b.id]}` : ps[0].winner ? esc(who(ps[0].winner, true)) : 'tie'}</span>`;
+  });
+  const d = new Date(date + 'T12:00');
+  $('#games-cal-blurb').dataset.person = r.winner ? pnum(r.winner.id) : '';
+  $('#games-cal-blurb').innerHTML = `<div class="when">${esc(date === today() ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))}</div>
+    <div class="what">${r.winner ? '<span class="dot"></span>' : ''}${esc(dayLine(date, r))}</div>
+    ${games.length ? `<div class="games muted small">${games.join(' · ')}</div>` : ''}`;
 }
-function chartLeave() {
-  const svg = $('#games-chart svg'); if (!svg) return;
-  svg.querySelector('.cross').hidden = svg.querySelector('.hover-dot').hidden = true;
-  $('#games-chart .chart-tip').hidden = true;
-}
-$('#games-chart').addEventListener('pointermove', chartHover);
-$('#games-chart').addEventListener('pointerdown', chartHover);
-$('#games-chart').addEventListener('pointerleave', chartLeave);
-let resizeTimer;
-addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => S && renderChart(inRange()), 150); });
+$('#games-cal').addEventListener('click', e => { const c = e.target.closest('.cell'); if (c) calBlurb(c.dataset.date); });
+$('#games-cal').addEventListener('pointerover', e => { const c = e.target.closest('.cell'); if (c && e.pointerType === 'mouse') calBlurb(c.dataset.date); });
 
 // ---------- adding and editing games ----------
 function openGame(g) {
@@ -406,5 +355,5 @@ $('#plays-list').addEventListener('click', async e => {
   const sub = `${p.winner ? does(p.winner, 'win') : 'Tie'} · ${fmtDay(p.date)}${t ? ` · ${peopleMeFirst().map(x => `${who(x.id, true)} ${t[x.id]}`).join(', ')}` : ''}`;
   if (!await confirmBox(`Delete this ${g?.name ?? 'game'}?`, sub, 'Delete')) return;
   await act('DELETE', `/api/plays/${p.id}`);
-  toast('Game deleted', () => act('POST', '/api/plays', { game_id: p.game_id, date: p.date, winner: p.winner, rounds: p.rounds }));
+  toast('Game deleted', () => act('POST', '/api/restore', { table: 'plays', id: p.id }));
 });

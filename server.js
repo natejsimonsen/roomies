@@ -3,6 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const os = require('node:os');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT || 3456);
@@ -99,6 +100,24 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+// Deletes only mark a row; the History screen can bring it back.
+for (const t of ['expenses', 'recurring', 'groceries', 'stickies', 'games', 'plays'])
+  if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'deleted_at'`).get())
+    db.exec(`ALTER TABLE ${t} ADD COLUMN deleted_at TEXT`);
+// Append-only log of every change: who, what, and a copy of the row at the time.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL DEFAULT (datetime('now')),
+    person INTEGER REFERENCES people(id),
+    section TEXT NOT NULL, -- money | list | notes | home | games
+    action TEXT NOT NULL,  -- add | edit | delete | restore | paid | unpaid | done | undone
+    summary TEXT NOT NULL,
+    ref_table TEXT,
+    ref_id INTEGER,
+    data TEXT
+  );
+`);
 if (!db.prepare("SELECT 1 FROM pragma_table_info('expenses') WHERE name = 'recurring_id'").get())
   db.exec('ALTER TABLE expenses ADD COLUMN recurring_id INTEGER');
 // A charge stays outstanding until someone marks it paid; only outstanding charges count toward the balance.
@@ -130,7 +149,7 @@ const people = () => db.prepare('SELECT id, name FROM people ORDER BY id').all()
 function balances() {
   const ps = people();
   const net = Object.fromEntries(ps.map(p => [p.id, 0])); // + means others owe them
-  for (const e of db.prepare('SELECT amount_cents, paid_by, shares FROM expenses WHERE paid_at IS NULL').all()) {
+  for (const e of db.prepare('SELECT amount_cents, paid_by, shares FROM expenses WHERE paid_at IS NULL AND deleted_at IS NULL').all()) {
     net[e.paid_by] += e.amount_cents;
     for (const [pid, cents] of Object.entries(JSON.parse(e.shares))) net[pid] -= cents;
   }
@@ -157,15 +176,18 @@ function advance(dateStr, frequency, day) {
 // Turn every recurring bill that has come due into a real expense.
 function materializeRecurring() {
   const today = localDate();
-  const due = db.prepare('SELECT * FROM recurring WHERE next_date <= ?').all(today);
+  const due = db.prepare('SELECT * FROM recurring WHERE next_date <= ? AND deleted_at IS NULL').all(today);
   if (!due.length) return;
   const ins = db.prepare(`INSERT INTO expenses (description, amount_cents, paid_by, shares, date, recurring_id)
     VALUES (?, ?, ?, ?, ?, ?)`);
   const upd = db.prepare('UPDATE recurring SET next_date = ? WHERE id = ?');
+  const note = db.prepare("INSERT INTO events (section, action, summary, ref_table, ref_id, data) VALUES ('money', 'add', ?, 'expenses', ?, ?)");
   for (const r of due) {
     let next = r.next_date;
     while (next <= today) {
-      ins.run(r.description, r.amount_cents, r.paid_by, r.shares, next, r.id);
+      const { lastInsertRowid } = ins.run(r.description, r.amount_cents, r.paid_by, r.shares, next, r.id);
+      note.run(`"${r.description}" came due: $${(r.amount_cents / 100).toFixed(2)}, paid by ${people().find(p => p.id === r.paid_by)?.name}`,
+        Number(lastInsertRowid), JSON.stringify({ ...r, date: next }));
       next = advance(next, r.frequency, r.day);
     }
     upd.run(next, r.id);
@@ -192,18 +214,18 @@ function state() {
     version,
     people: people(),
     balances: balances(),
-    expenses: db.prepare('SELECT * FROM expenses ORDER BY paid_at IS NOT NULL, date DESC, id DESC LIMIT 300').all()
+    expenses: db.prepare('SELECT * FROM expenses WHERE deleted_at IS NULL ORDER BY paid_at IS NOT NULL, date DESC, id DESC LIMIT 300').all()
       .map(e => ({ ...e, shares: JSON.parse(e.shares), items: e.items ? JSON.parse(e.items) : null })),
     groceries: db.prepare(`SELECT * FROM groceries
-      WHERE done = 0 OR done_at > datetime('now', '-2 days')
+      WHERE deleted_at IS NULL AND (done = 0 OR done_at > datetime('now', '-2 days'))
       ORDER BY done, id DESC`).all(),
     notes: db.prepare('SELECT body, updated_by, updated_at FROM notes WHERE id = 1').get(),
-    stickies: db.prepare(`SELECT * FROM stickies ORDER BY due_date IS NULL, due_date, updated_at DESC`).all(),
+    stickies: db.prepare(`SELECT * FROM stickies WHERE deleted_at IS NULL ORDER BY due_date IS NULL, due_date, updated_at DESC`).all(),
     house: db.prepare('SELECT address, wifi_ssid, wifi_password, wifi_security FROM house WHERE id = 1').get(),
-    recurring: db.prepare('SELECT * FROM recurring ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
-    games: db.prepare('SELECT * FROM games ORDER BY name COLLATE NOCASE').all(),
+    recurring: db.prepare('SELECT * FROM recurring WHERE deleted_at IS NULL ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
+    games: db.prepare('SELECT * FROM games WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE').all(),
     // A year back covers every range the games overview shows.
-    plays: db.prepare("SELECT * FROM plays WHERE date >= date('now', 'localtime', '-366 days') ORDER BY date DESC, id DESC").all()
+    plays: db.prepare("SELECT * FROM plays WHERE deleted_at IS NULL AND date >= date('now', 'localtime', '-366 days') ORDER BY date DESC, id DESC").all()
       .map(p => ({ ...p, rounds: p.rounds ? JSON.parse(p.rounds) : null })),
     model: VISION_MODEL,
   };
@@ -305,7 +327,7 @@ const SORT_SCHEMA = {
 
 async function sortItems(items, { scanner } = {}) {
   const list = db.prepare(`SELECT id, name, for_person FROM groceries
-    WHERE done = 0 OR done_at > datetime('now', '-2 days') ORDER BY id`).all();
+    WHERE deleted_at IS NULL AND (done = 0 OR done_at > datetime('now', '-2 days')) ORDER BY id`).all();
   const whose = g => g.for_person == null ? 'shared' : g.for_person === scanner ? 'the shopper' : 'the roommate';
   const out = new Map(); // item number -> { category, shared, list }
   try {
@@ -362,35 +384,149 @@ async function readBody(req, limit = 15e6) {
 
 const cents = v => Math.round(Number(v) * 100);
 
+// ---------- history: every change is logged, nothing is ever really deleted ----------
+const fmt$ = c => '$' + (c / 100).toFixed(2);
+const pname = id => people().find(p => p.id === Number(id))?.name ?? 'someone';
+const otherOf = id => people().find(p => p.id !== Number(id))?.id;
+const row = (table, id) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
+// Soft-deletable tables and the section of the app each belongs to.
+const SECTION = { expenses: 'money', recurring: 'money', groceries: 'list', stickies: 'notes', games: 'games', plays: 'games' };
+const NOUN = { expenses: 'charge', recurring: 'recurring charge', groceries: 'list item', stickies: 'note', games: 'game', plays: 'game result' };
+const DESCRIBE = {
+  expenses: e => { const sh = JSON.parse(e.shares), d = otherOf(e.paid_by);
+    return `"${e.description}": ${pname(e.paid_by)} paid ${fmt$(e.amount_cents)}, ${pname(d)} owes ${fmt$(sh[d] ?? 0)}`; },
+  recurring: r => `"${r.description}": ${fmt$(r.amount_cents)} ${r.frequency}, paid by ${pname(r.paid_by)}`,
+  groceries: g => `"${g.name}"${g.for_person ? ` for ${pname(g.for_person)}` : ' (shared)'}`,
+  stickies: n => `"${n.body.length > 80 ? n.body.slice(0, 80) + '…' : n.body}"`,
+  games: g => `"${g.name}"`,
+  plays: p => `${row('games', p.game_id)?.name ?? 'a game'}, ${p.winner ? `${pname(p.winner)} won` : 'a tie'} (${p.date})`,
+};
+const insEvent = db.prepare(`INSERT INTO events (person, section, action, summary, ref_table, ref_id, data, at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`);
+function log(actor, section, action, summary, { table = null, id = null, data = null, at = null } = {}) {
+  insEvent.run(actor ?? null, section, action, summary, table, id, data == null ? null : JSON.stringify(data), at);
+}
+const logRow = (actor, action, verb, table, id) => {
+  const r = row(table, id);
+  log(actor, SECTION[table], action, `${verb} the ${NOUN[table]} ${DESCRIBE[table](r)}`, { table, id, data: r });
+};
+function softDelete(actor, table, id) {
+  if (!row(table, id) || row(table, id).deleted_at) return;
+  db.prepare(`UPDATE ${table} SET deleted_at = datetime('now') WHERE id = ?`).run(id);
+  logRow(actor, 'delete', 'deleted', table, id);
+}
+
+// First run with history: write what's already in the database as the start of the log.
+if (!db.prepare('SELECT COUNT(*) n FROM events').get().n) {
+  const seed = [];
+  for (const e of db.prepare('SELECT * FROM expenses').all()) seed.push([e.created_at, e.paid_by, 'expenses', e]);
+  for (const r of db.prepare('SELECT * FROM recurring').all()) seed.push([r.created_at, r.paid_by, 'recurring', r]);
+  for (const g of db.prepare('SELECT * FROM groceries').all()) seed.push([g.created_at, g.added_by, 'groceries', g]);
+  for (const n of db.prepare('SELECT * FROM stickies').all()) seed.push([n.created_at, n.author, 'stickies', n]);
+  for (const g of db.prepare('SELECT * FROM games').all()) seed.push([g.created_at, null, 'games', g]);
+  for (const p of db.prepare('SELECT * FROM plays').all()) seed.push([p.created_at, null, 'plays', p]);
+  seed.sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [at, actor, table, r] of seed)
+    log(actor, SECTION[table], 'add', `added the ${NOUN[table]} ${DESCRIBE[table](r)}`, { table, id: r.id, data: r, at });
+}
+
+// Everything, deleted rows included. The weekly snapshot writes this next to the .db copy.
+function dump() {
+  const out = { exported_at: new Date().toISOString() };
+  for (const t of ['people', 'expenses', 'recurring', 'groceries', 'stickies', 'house', 'notes', 'games', 'plays', 'events'])
+    out[t] = db.prepare(`SELECT * FROM ${t} ORDER BY id`).all();
+  return out;
+}
+
+// ---------- weekly backup snapshot (Syncthing carries the folder to the Beelink) ----------
+const BACKUP_DIR = process.env.BACKUP_DIR || path.join(os.homedir(), 'RoomiesBackup');
+const KEEP_SNAPSHOTS = 26; // half a year of weeks
+const snapshots = () => fs.existsSync(BACKUP_DIR)
+  ? fs.readdirSync(BACKUP_DIR).filter(f => /^roomies-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort() : [];
+function backup({ force = false } = {}) {
+  try {
+    const last = snapshots().at(-1)?.slice(8, 18);
+    if (!force && last && Date.now() - new Date(last + 'T00:00') < 7 * 864e5) return;
+    fs.mkdirSync(path.join(BACKUP_DIR, 'receipts'), { recursive: true });
+    const base = path.join(BACKUP_DIR, `roomies-${localDate()}`);
+    fs.rmSync(base + '.db', { force: true }); // VACUUM INTO won't overwrite
+    db.exec(`VACUUM INTO '${(base + '.db').replace(/'/g, "''")}'`);
+    fs.writeFileSync(base + '.json', JSON.stringify(dump(), null, 1));
+    for (const f of fs.readdirSync(RECEIPTS)) {
+      const to = path.join(BACKUP_DIR, 'receipts', f);
+      if (!fs.existsSync(to)) fs.copyFileSync(path.join(RECEIPTS, f), to);
+    }
+    for (const old of snapshots().slice(0, -KEEP_SNAPSHOTS))
+      for (const ext of ['.db', '.json']) fs.rmSync(path.join(BACKUP_DIR, old.replace('.db', ext)), { force: true });
+    console.log(`backup written to ${base}.db`);
+  } catch (e) { console.error('backup failed:', e.message); }
+}
+backup();
+setInterval(backup, 6 * 60 * 60 * 1000);
+
 const routes = {
   'GET /api/state': () => state(),
   'GET /api/version': () => ({ version }),
 
-  'PUT /api/people': ({ body }) => {
-    const upd = db.prepare('UPDATE people SET name = ? WHERE id = ?');
-    for (const p of body.people) if (p.name?.trim()) upd.run(p.name.trim(), p.id);
+  'GET /api/history': ({ query }) => {
+    const section = query.get('section');
+    const before = Number(query.get('before')) || 2 ** 53;
+    const where = `id < ?${section ? ' AND section = ?' : ''}`;
+    const args = section ? [before, section] : [before];
+    const events = db.prepare(`SELECT id, at, person, section, action, summary, ref_table, ref_id FROM events
+      WHERE ${where} ORDER BY id DESC LIMIT 100`).all(...args);
+    // A delete can be undone while the row is still deleted, from its latest delete only.
+    const latest = db.prepare('SELECT MAX(id) id FROM events WHERE ref_table = ? AND ref_id = ?');
+    for (const e of events)
+      e.restorable = e.action === 'delete' && e.ref_table in SECTION && !!row(e.ref_table, e.ref_id)?.deleted_at
+        && latest.get(e.ref_table, e.ref_id).id === e.id;
+    const last = snapshots().at(-1);
+    return { events, more: events.length === 100, backup: { dir: BACKUP_DIR, last: last?.slice(8, 18) ?? null } };
+  },
+  'GET /api/backup': () => dump(),
+  'POST /api/restore': ({ body, actor }) => {
+    const { table } = body, id = Number(body.id);
+    if (!(table in SECTION) || !row(table, id)?.deleted_at) throw Object.assign(new Error("That's already back"), { code: 400 });
+    const when = row(table, id).deleted_at;
+    db.prepare(`UPDATE ${table} SET deleted_at = NULL WHERE id = ?`).run(id);
+    // A game's results went with it, so they come back with it.
+    if (table === 'games') db.prepare('UPDATE plays SET deleted_at = NULL WHERE game_id = ? AND deleted_at = ?').run(id, when);
+    logRow(actor, 'restore', 'restored', table, id);
     bump();
   },
 
-  'POST /api/expenses': ({ body }) => {
+  'PUT /api/people': ({ body, actor }) => {
+    const upd = db.prepare('UPDATE people SET name = ? WHERE id = ?');
+    for (const p of body.people) {
+      const was = pname(p.id), now = p.name?.trim();
+      if (!now || now === was) continue;
+      upd.run(now, p.id);
+      log(actor, 'home', 'edit', `renamed ${was} to ${now}`, { data: { id: p.id, from: was, to: now } });
+    }
+    bump();
+  },
+
+  'POST /api/expenses': ({ body, actor }) => {
     const amount = cents(body.amount);
     if (!body.description?.trim() || !(amount > 0)) throw Object.assign(new Error('Description and amount are required'), { code: 400 });
     const shares = sharesFor(body, amount);
     const date = body.date || localDate();
     if (body.repeat === 'weekly' || body.repeat === 'monthly') {
       // The rule creates this expense (and future ones) itself when each date comes due.
-      db.prepare(`INSERT INTO recurring (description, amount_cents, paid_by, shares, frequency, day, next_date)
+      const { lastInsertRowid } = db.prepare(`INSERT INTO recurring (description, amount_cents, paid_by, shares, frequency, day, next_date)
         VALUES (?, ?, ?, ?, ?, ?, ?)`).run(body.description.trim(), amount, Number(body.paid_by), JSON.stringify(shares),
         body.repeat, Number(date.slice(8, 10)), date);
+      logRow(actor, 'add', 'set up', 'recurring', Number(lastInsertRowid));
       materializeRecurring();
       bump();
       return;
     }
-    db.prepare(`INSERT INTO expenses (description, amount_cents, paid_by, shares, kind, date, receipt, items)
+    const { lastInsertRowid } = db.prepare(`INSERT INTO expenses (description, amount_cents, paid_by, shares, kind, date, receipt, items)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
       body.description.trim(), amount, Number(body.paid_by), JSON.stringify(shares),
       body.kind === 'settle' ? 'settle' : 'expense', date,
       body.receipt || null, body.items ? JSON.stringify(body.items) : null);
+    logRow(actor, 'add', 'added', 'expenses', Number(lastInsertRowid));
     // Whatever the receipt shows was bought comes off the grocery list.
     const got = db.prepare("UPDATE groceries SET done = 1, done_at = datetime('now') WHERE id = ? AND done = 0");
     for (const i of body.items || []) if (i.grocery_id) got.run(i.grocery_id);
@@ -398,54 +534,65 @@ const routes = {
   },
 
   // Stopping a recurring bill keeps the expenses it already created.
-  'DELETE /api/recurring/:id': ({ id }) => { db.prepare('DELETE FROM recurring WHERE id = ?').run(id); bump(); },
+  'DELETE /api/recurring/:id': ({ id, actor }) => { softDelete(actor, 'recurring', id); bump(); },
 
-  'PATCH /api/expenses/:id': ({ id, body }) => {
+  'PATCH /api/expenses/:id': ({ id, body, actor }) => {
     db.prepare("UPDATE expenses SET paid_at = CASE WHEN ? THEN datetime('now') END WHERE id = ?").run(body.paid ? 1 : 0, id);
+    log(actor, 'money', body.paid ? 'paid' : 'unpaid', `marked "${row('expenses', id).description}" ${body.paid ? 'paid' : 'unpaid'}`, { table: 'expenses', id });
     bump();
   },
   // Reconcile: everything outstanding is now paid.
-  'POST /api/expenses/settle-all': () => {
-    db.prepare("UPDATE expenses SET paid_at = datetime('now') WHERE paid_at IS NULL").run();
+  'POST /api/expenses/settle-all': ({ actor }) => {
+    const open = db.prepare('SELECT id, description FROM expenses WHERE paid_at IS NULL AND deleted_at IS NULL').all();
+    db.prepare("UPDATE expenses SET paid_at = datetime('now') WHERE paid_at IS NULL AND deleted_at IS NULL").run();
+    if (open.length) log(actor, 'money', 'paid', `marked all ${open.length} unpaid charge${open.length === 1 ? '' : 's'} paid`, { data: open });
     bump();
   },
-  'DELETE /api/expenses/:id': ({ id }) => { db.prepare('DELETE FROM expenses WHERE id = ?').run(id); bump(); },
+  'DELETE /api/expenses/:id': ({ id, actor }) => { softDelete(actor, 'expenses', id); bump(); },
 
-  'POST /api/groceries': ({ body }) => {
+  'POST /api/groceries': ({ body, actor }) => {
     const names = String(body.name || '').split(/\n|,/).map(s => s.trim()).filter(Boolean);
     const ins = db.prepare('INSERT INTO groceries (name, added_by, for_person) VALUES (?, ?, ?)');
-    for (const n of names) ins.run(n, body.added_by ?? null, body.for_person ?? null);
+    for (const n of names) logRow(actor, 'add', 'added', 'groceries', Number(ins.run(n, body.added_by ?? null, body.for_person ?? null).lastInsertRowid));
     bump();
   },
-  'PATCH /api/groceries/:id': ({ id, body }) => {
+  'PATCH /api/groceries/:id': ({ id, body, actor }) => {
+    const g = row('groceries', id);
     if ('for_person' in body) {
       db.prepare('UPDATE groceries SET for_person = ? WHERE id = ?').run(body.for_person ?? null, id);
+      log(actor, 'list', 'edit', `moved "${g.name}" to ${body.for_person ? `${pname(body.for_person)}'s list` : 'the shared list'}`, { table: 'groceries', id });
       bump();
       return;
     }
     db.prepare(`UPDATE groceries SET done = ?, done_at = CASE WHEN ? THEN datetime('now') END WHERE id = ?`)
       .run(body.done ? 1 : 0, body.done ? 1 : 0, id);
+    log(actor, 'list', body.done ? 'done' : 'undone', `${body.done ? 'checked off' : 'unchecked'} "${g.name}"`, { table: 'groceries', id });
     bump();
   },
-  'POST /api/stickies': ({ body }) => {
+  'POST /api/stickies': ({ body, actor }) => {
     const text = String(body.body ?? '').trim();
     if (!text) throw Object.assign(new Error('Write something on the note first'), { code: 400 });
-    db.prepare('INSERT INTO stickies (body, color, author, due_date) VALUES (?, ?, ?, ?)').run(
+    const { lastInsertRowid } = db.prepare('INSERT INTO stickies (body, color, author, due_date) VALUES (?, ?, ?, ?)').run(
       text, STICKY_COLORS.includes(body.color) ? body.color : 'yellow', body.author ?? null, body.due_date || null);
+    logRow(actor, 'add', 'added', 'stickies', Number(lastInsertRowid));
     bump();
   },
-  'PATCH /api/stickies/:id': ({ id, body }) => {
+  'PATCH /api/stickies/:id': ({ id, body, actor }) => {
     const text = String(body.body ?? '').trim();
     if (!text) throw Object.assign(new Error('Write something on the note first'), { code: 400 });
+    const before = row('stickies', id);
     db.prepare("UPDATE stickies SET body = ?, color = ?, due_date = ?, updated_at = datetime('now') WHERE id = ?").run(
       text, STICKY_COLORS.includes(body.color) ? body.color : 'yellow', body.due_date || null, id);
+    log(actor, 'notes', 'edit', `edited the note ${DESCRIBE.stickies(row('stickies', id))}`, { table: 'stickies', id, data: { before } });
     bump();
   },
-  'DELETE /api/stickies/:id': ({ id }) => { db.prepare('DELETE FROM stickies WHERE id = ?').run(id); bump(); },
-  'PUT /api/house': ({ body }) => {
+  'DELETE /api/stickies/:id': ({ id, actor }) => { softDelete(actor, 'stickies', id); bump(); },
+  'PUT /api/house': ({ body, actor }) => {
     const sec = ['WPA', 'WEP', 'nopass'].includes(body.wifi_security) ? body.wifi_security : 'WPA';
+    const before = db.prepare('SELECT * FROM house WHERE id = 1').get();
     db.prepare('UPDATE house SET address = ?, wifi_ssid = ?, wifi_password = ?, wifi_security = ? WHERE id = 1')
       .run(String(body.address ?? '').trim(), String(body.wifi_ssid ?? '').trim(), String(body.wifi_password ?? ''), sec);
+    log(actor, 'home', 'edit', 'updated the address and Wi-Fi', { data: { before, after: db.prepare('SELECT * FROM house WHERE id = 1').get() } });
     bump();
   },
   'PUT /api/notes': ({ body }) => {
@@ -454,31 +601,40 @@ const routes = {
     bump();
     return { version };
   },
-  'DELETE /api/groceries/:id': ({ id }) => { db.prepare('DELETE FROM groceries WHERE id = ?').run(id); bump(); },
-  'POST /api/groceries/clear-done': () => { db.prepare('DELETE FROM groceries WHERE done = 1').run(); bump(); },
-
-  'POST /api/games': ({ body }) => {
-    const n = String(body.name ?? '').trim();
-    if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
-    db.prepare('INSERT INTO games (name, scoring, low_wins) VALUES (?, ?, ?)')
-      .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0);
+  'DELETE /api/groceries/:id': ({ id, actor }) => { softDelete(actor, 'groceries', id); bump(); },
+  'POST /api/groceries/clear-done': ({ actor }) => {
+    const done = db.prepare('SELECT * FROM groceries WHERE done = 1 AND deleted_at IS NULL').all();
+    db.prepare("UPDATE groceries SET deleted_at = datetime('now') WHERE done = 1 AND deleted_at IS NULL").run();
+    if (done.length) log(actor, 'list', 'delete', `cleared ${done.length} checked-off item${done.length === 1 ? '' : 's'}: ${done.map(g => g.name).join(', ')}`, { data: done });
     bump();
   },
-  'PATCH /api/games/:id': ({ id, body }) => {
+
+  'POST /api/games': ({ body, actor }) => {
     const n = String(body.name ?? '').trim();
     if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
+    const { lastInsertRowid } = db.prepare('INSERT INTO games (name, scoring, low_wins) VALUES (?, ?, ?)')
+      .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0);
+    logRow(actor, 'add', 'added', 'games', Number(lastInsertRowid));
+    bump();
+  },
+  'PATCH /api/games/:id': ({ id, body, actor }) => {
+    const n = String(body.name ?? '').trim();
+    if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
+    const before = row('games', id);
     db.prepare('UPDATE games SET name = ?, scoring = ?, low_wins = ? WHERE id = ?')
       .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0, id);
+    log(actor, 'games', 'edit', `edited the game ${DESCRIBE.games(row('games', id))}`, { table: 'games', id, data: { before } });
     bump();
   },
-  'DELETE /api/games/:id': ({ id }) => {
-    db.prepare('DELETE FROM plays WHERE game_id = ?').run(id);
-    db.prepare('DELETE FROM games WHERE id = ?').run(id);
+  'DELETE /api/games/:id': ({ id, actor }) => {
+    softDelete(actor, 'games', id);
+    // Same timestamp as the game, so restoring the game brings exactly these back.
+    db.prepare('UPDATE plays SET deleted_at = ? WHERE game_id = ? AND deleted_at IS NULL').run(row('games', id).deleted_at, id);
     bump();
   },
   // Points games send their rounds and the winner is worked out here; win-only games send the winner.
-  'POST /api/plays': ({ body }) => {
-    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(Number(body.game_id));
+  'POST /api/plays': ({ body, actor }) => {
+    const game = db.prepare('SELECT * FROM games WHERE id = ? AND deleted_at IS NULL').get(Number(body.game_id));
     if (!game) throw Object.assign(new Error('Pick a game'), { code: 400 });
     const ids = people().map(p => p.id);
     let winner = body.winner == null ? null : Number(body.winner), rounds = null;
@@ -491,11 +647,12 @@ const routes = {
       const top = ids.filter(id => total(id) === best);
       winner = top.length === 1 ? top[0] : null;
     } else if (winner != null && !ids.includes(winner)) throw Object.assign(new Error('Pick who won'), { code: 400 });
-    db.prepare('INSERT INTO plays (game_id, date, winner, rounds) VALUES (?, ?, ?, ?)')
+    const { lastInsertRowid } = db.prepare('INSERT INTO plays (game_id, date, winner, rounds) VALUES (?, ?, ?, ?)')
       .run(game.id, body.date || localDate(), winner, rounds && JSON.stringify(rounds));
+    logRow(actor, 'add', 'recorded', 'plays', Number(lastInsertRowid));
     bump();
   },
-  'DELETE /api/plays/:id': ({ id }) => { db.prepare('DELETE FROM plays WHERE id = ?').run(id); bump(); },
+  'DELETE /api/plays/:id': ({ id, actor }) => { softDelete(actor, 'plays', id); bump(); },
 
   'POST /api/receipts/scan': async ({ body }) => {
     const b64 = String(body.image || '').replace(/^data:image\/\w+;base64,/, '');
@@ -525,7 +682,9 @@ const server = http.createServer(async (req, res) => {
         const m = p.match(re);
         if (!m) continue;
         const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
-        const out = await fn({ body, id: m[1] && Number(m[1]) });
+        // Who did it, for the history log. Clients send the person picked on that phone.
+        const actor = Number(req.headers['x-person']) || null;
+        const out = await fn({ body, id: m[1] && Number(m[1]), query: url.searchParams, actor });
         return send(res, 200, out ?? state());
       }
       return send(res, 404, { error: 'not found' });

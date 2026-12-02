@@ -1,0 +1,28 @@
+/* History & backup. Quiet on purpose: a link at the bottom of Home, a plain log inside. */
+
+.history-link { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--control-h);
+  margin-top: var(--space-8); padding: 0 var(--space-4); border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--text-sm); font-weight: 500; color: var(--muted-foreground); }
+.history-link:hover { color: var(--foreground); }
+.history-link .i { width: 16px; height: 16px; }
+.history-link .chev { margin-left: auto; transform: rotate(-90deg); }
+
+.history-intro { margin: var(--space-1) var(--space-4) var(--space-4); font-size: var(--text-sm); line-height: 1.45; color: var(--muted-foreground); }
+.seg.history-filter { grid-template-columns: repeat(6, 1fr); }
+.seg.history-filter span { min-width: 0; padding: 0 2px; font-size: var(--text-xs); }
+
+.event .name { font-size: var(--text-sm); font-weight: 400; line-height: 1.4; }
+.event .name b { font-weight: 600; }
+.event .ico { width: 32px; height: 32px; border-radius: 10px; }
+.event .ico .i { width: 16px; height: 16px; }
+.event[data-action=delete] .ico { background: color-mix(in oklab, var(--destructive) 10%, transparent); color: var(--destructive); }
+.event[data-action=delete] .name { color: var(--muted-foreground); }
+.event .restore { height: 32px; min-height: 32px; margin-right: var(--space-3); padding-inline: var(--space-3); font-size: var(--text-xs); }
+.row.event:has(> .ico) { --row-inset: calc(var(--space-4) + 32px + var(--space-3)); }
+
+.history-more { width: 100%; margin-bottom: var(--space-6); }
+.backup-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
+  margin-top: var(--space-2); padding: var(--space-4); border: 1px dashed var(--border); border-radius: var(--radius-card); }
+.backup-line { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); }
+.backup-card code { font-size: var(--text-xs); }
+.backup-card .btn { height: 36px; min-height: 36px; font-size: var(--text-sm); }
