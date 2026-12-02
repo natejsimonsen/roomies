@@ -81,6 +81,24 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+// Games mode: card games you keep score in, and every play of them.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS games (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    scoring TEXT NOT NULL DEFAULT 'points', -- 'points' | 'win' (just tap who won)
+    low_wins INTEGER NOT NULL DEFAULT 0,    -- golf, hearts: fewest points wins
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS plays (
+    id INTEGER PRIMARY KEY,
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    winner INTEGER REFERENCES people(id), -- NULL is a tie
+    rounds TEXT,                          -- JSON [{personId: points}], points games only
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
 if (!db.prepare("SELECT 1 FROM pragma_table_info('expenses') WHERE name = 'recurring_id'").get())
   db.exec('ALTER TABLE expenses ADD COLUMN recurring_id INTEGER');
 // A charge stays outstanding until someone marks it paid; only outstanding charges count toward the balance.
@@ -183,6 +201,10 @@ function state() {
     stickies: db.prepare(`SELECT * FROM stickies ORDER BY due_date IS NULL, due_date, updated_at DESC`).all(),
     house: db.prepare('SELECT address, wifi_ssid, wifi_password, wifi_security FROM house WHERE id = 1').get(),
     recurring: db.prepare('SELECT * FROM recurring ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
+    games: db.prepare('SELECT * FROM games ORDER BY name COLLATE NOCASE').all(),
+    // A year back covers every range the games overview shows.
+    plays: db.prepare("SELECT * FROM plays WHERE date >= date('now', 'localtime', '-366 days') ORDER BY date DESC, id DESC").all()
+      .map(p => ({ ...p, rounds: p.rounds ? JSON.parse(p.rounds) : null })),
     model: VISION_MODEL,
   };
 }
@@ -214,8 +236,7 @@ async function ollama(message, extra = {}) {
     headers: { 'content-type': 'application/json' },
     signal: AbortSignal.timeout(180_000),
     body: JSON.stringify({
-      recurring: db.prepare('SELECT * FROM recurring ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
-    model: VISION_MODEL, stream: false, think: false, keep_alive: '15m',
+      model: VISION_MODEL, stream: false, think: false, keep_alive: '15m',
       options: { temperature: 0 }, messages: [{ role: 'user', ...message }], ...extra,
     }),
   });
@@ -435,6 +456,46 @@ const routes = {
   },
   'DELETE /api/groceries/:id': ({ id }) => { db.prepare('DELETE FROM groceries WHERE id = ?').run(id); bump(); },
   'POST /api/groceries/clear-done': () => { db.prepare('DELETE FROM groceries WHERE done = 1').run(); bump(); },
+
+  'POST /api/games': ({ body }) => {
+    const n = String(body.name ?? '').trim();
+    if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
+    db.prepare('INSERT INTO games (name, scoring, low_wins) VALUES (?, ?, ?)')
+      .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0);
+    bump();
+  },
+  'PATCH /api/games/:id': ({ id, body }) => {
+    const n = String(body.name ?? '').trim();
+    if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
+    db.prepare('UPDATE games SET name = ?, scoring = ?, low_wins = ? WHERE id = ?')
+      .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0, id);
+    bump();
+  },
+  'DELETE /api/games/:id': ({ id }) => {
+    db.prepare('DELETE FROM plays WHERE game_id = ?').run(id);
+    db.prepare('DELETE FROM games WHERE id = ?').run(id);
+    bump();
+  },
+  // Points games send their rounds and the winner is worked out here; win-only games send the winner.
+  'POST /api/plays': ({ body }) => {
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(Number(body.game_id));
+    if (!game) throw Object.assign(new Error('Pick a game'), { code: 400 });
+    const ids = people().map(p => p.id);
+    let winner = body.winner == null ? null : Number(body.winner), rounds = null;
+    if (game.scoring === 'points') {
+      rounds = (body.rounds || []).map(r => Object.fromEntries(ids.map(id => [id, Number(r[id]) || 0])))
+        .filter(r => Object.values(r).some(Boolean));
+      if (!rounds.length) throw Object.assign(new Error('Enter some points first'), { code: 400 });
+      const total = id => rounds.reduce((a, r) => a + r[id], 0);
+      const best = (game.low_wins ? Math.min : Math.max)(...ids.map(total));
+      const top = ids.filter(id => total(id) === best);
+      winner = top.length === 1 ? top[0] : null;
+    } else if (winner != null && !ids.includes(winner)) throw Object.assign(new Error('Pick who won'), { code: 400 });
+    db.prepare('INSERT INTO plays (game_id, date, winner, rounds) VALUES (?, ?, ?, ?)')
+      .run(game.id, body.date || localDate(), winner, rounds && JSON.stringify(rounds));
+    bump();
+  },
+  'DELETE /api/plays/:id': ({ id }) => { db.prepare('DELETE FROM plays WHERE id = ?').run(id); bump(); },
 
   'POST /api/receipts/scan': async ({ body }) => {
     const b64 = String(body.image || '').replace(/^data:image\/\w+;base64,/, '');

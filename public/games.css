@@ -1,0 +1,147 @@
+/* Games mode. Built only from style.css tokens; chart marks get their own
+   per-person steps so they pass the dark-mode lightness band. */
+
+:root { --chart-1: var(--person-1); --chart-2: var(--person-2); }
+.dark { --chart-1: oklch(.66 .15 52); --chart-2: oklch(.66 .12 234); }
+[data-person="1"] { --mark: var(--chart-1); }
+[data-person="2"] { --mark: var(--chart-2); }
+html { touch-action: manipulation; } /* rapid taps never zoom */
+
+/* Header: a quiet way back out. */
+.games-exit { height: 36px; min-height: 36px; color: var(--primary); box-shadow: none; }
+.dark .games-exit { color: var(--primary-strong); }
+body.games-mode .tabbar button.active { color: var(--muted-foreground); }
+body.games-mode .top h1::after { content: " ♠"; color: var(--primary); font-weight: 600; }
+.dark body.games-mode .top h1::after { color: var(--primary-strong); }
+
+/* Range: one segmented control across the top. */
+.seg.range { display: grid; grid-template-columns: repeat(4, 1fr); margin: var(--space-1) 0 var(--space-4); }
+.seg.range span { max-width: none; width: 100%; height: 32px; font-size: var(--text-sm); font-weight: 600; }
+.seg.range input:checked + span { background: var(--card); color: var(--foreground); box-shadow: var(--shadow-sm); }
+
+/* Hero: the face-off. Plain card, a faint glow in the leader's color. */
+.games-hero { position: relative; isolation: isolate; overflow: hidden; gap: var(--space-4); padding: var(--space-6) var(--space-5) var(--space-5);
+  margin-bottom: var(--space-4); text-align: center; }
+.games-hero::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; transition: opacity .3s;
+  background: radial-gradient(90% 70% at 50% 0%, color-mix(in oklab, var(--mark, var(--primary)) 16%, transparent), transparent 70%); }
+.games-hero .label-sm { font-size: var(--text-sm); font-weight: 600; color: var(--muted-foreground); }
+.faceoff { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: var(--space-3); }
+.faceoff .side { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.faceoff .who, .score .who { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600;
+  color: var(--foreground); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--mark);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--mark) 20%, transparent); }
+.faceoff strong { font-family: var(--font-money); font-size: 56px; font-weight: 700; letter-spacing: -0.05em; line-height: 1;
+  font-variant-numeric: tabular-nums; color: var(--foreground); }
+.faceoff .vs { padding-bottom: 10px; font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground); }
+
+/* Tug-of-war bar: wins | ties | wins, 2px surface gaps. */
+.tug { display: flex; gap: 2px; height: 8px; border-radius: var(--radius-pill); overflow: hidden; }
+.tug span { min-width: 0; background: var(--mark); transition: flex-grow .4s cubic-bezier(.2, .8, .2, 1); }
+.tug span[style*="flex:0"] { display: none; }
+.tug .tie, .mini .tie { background: var(--border); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.stats div { display: flex; flex-direction: column; gap: 2px; }
+.stats div + div { border-left: 1px solid var(--border); }
+.stats span { font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted-foreground); }
+.stats strong { font-family: var(--font-money); font-size: var(--text-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
+.stats small { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 500; color: var(--muted-foreground); }
+
+#tab-games > .row2 { margin-bottom: var(--space-6); }
+
+/* Chart card */
+.chart-card { padding: var(--space-4) var(--space-3) var(--space-2) var(--space-4); }
+.lead-chart { position: relative; }
+.lead-chart svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.lead-chart text { font-size: var(--text-2xs); fill: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.lead-chart .ylab { font-size: 10px; opacity: .8; }
+.lead-chart .grid { stroke: var(--border); stroke-dasharray: 2 4; }
+.lead-chart .zero { stroke: color-mix(in oklab, var(--muted-foreground) 45%, transparent); stroke-width: 1; }
+.lead-chart .lead { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.lead-chart .lead.a { stroke: var(--chart-1); }
+.lead-chart .lead.b { stroke: var(--chart-2); }
+.lead-chart :is(.end, .hover-dot) { fill: var(--muted-foreground); stroke: var(--card); stroke-width: 2; }
+.lead-chart :is(.end, .hover-dot)[data-side=a] { fill: var(--chart-1); }
+.lead-chart :is(.end, .hover-dot)[data-side=b] { fill: var(--chart-2); }
+.lead-chart .end-label { font-size: var(--text-xs); font-weight: 700; fill: var(--foreground); }
+.lead-chart .cross { stroke: var(--muted-foreground); stroke-width: 1; stroke-dasharray: 3 3; }
+.lead-chart .hit { fill: transparent; cursor: crosshair; }
+.lead-chart .end { animation: pulse 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes pulse { 50% { transform: scale(1.25); } }
+.chart-legend { display: flex; gap: var(--space-4); margin-bottom: var(--space-2); font-size: var(--text-xs); font-weight: 600; color: var(--muted-foreground); }
+.chart-legend span, .tip-row { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend i, .tip-row i { width: 10px; height: 3px; border-radius: 2px; background: var(--mark); }
+.tip-row i.tie { background: var(--border); }
+.chart-empty { display: grid; place-items: center; min-height: 140px; font-size: var(--text-sm); color: var(--muted-foreground); }
+.chart-tip { position: absolute; top: 0; z-index: 2; pointer-events: none; min-width: 140px; padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--popover); box-shadow: var(--shadow-lg);
+  font-size: var(--text-xs); display: flex; flex-direction: column; gap: 3px; }
+.chart-tip[hidden] { display: none; }
+.tip-head { font-weight: 700; color: var(--foreground); }
+.tip-row { color: var(--muted-foreground); }
+.tip-row b { margin-left: auto; padding-left: var(--space-3); color: var(--foreground); font-variant-numeric: tabular-nums; }
+.tip-foot { margin-top: 2px; padding-top: 4px; border-top: 1px solid var(--border); font-weight: 600; color: var(--foreground); }
+
+/* By game + played rows */
+.game-row, .play-row { cursor: pointer; transition: background .15s; }
+.game-row:active, .play-row:active { background: var(--accent); }
+.game-row { padding-right: var(--space-1); }
+.game-row .edit-game { color: var(--muted-foreground); box-shadow: none; }
+.record { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.record .nums { font-family: var(--font-money); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.record b { color: var(--foreground); }
+.mini { display: flex; gap: 2px; width: 48px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--muted); }
+.mini i { background: var(--mark); min-width: 0; }
+.mini i[style*="flex:0"] { display: none; }
+.play-row .amt { padding-right: var(--space-3); font-family: var(--font-money); font-weight: 700; font-variant-numeric: tabular-nums; }
+.play-row:not([data-person]) .ico { background: var(--muted); color: var(--muted-foreground); }
+
+/* Scoring sheet */
+.link { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--primary); cursor: pointer; text-decoration: underline; }
+.dark .link { color: var(--primary-strong); }
+.scoreboard { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.score { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-4) var(--space-3);
+  border-radius: var(--radius-card); border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow-sm);
+  transition: border-color .2s, background .2s, box-shadow .2s; }
+.score strong { font-family: var(--font-money); font-size: var(--text-display); font-weight: 700; letter-spacing: -0.04em; line-height: 1.05;
+  font-variant-numeric: tabular-nums; }
+.score[data-leading] { border-color: color-mix(in oklab, var(--mark) 55%, transparent);
+  background: color-mix(in oklab, var(--who-soft) 55%, var(--card)); box-shadow: var(--shadow-md); }
+.score[data-leading]::after { content: "Leading"; position: absolute; top: -9px; padding: 1px var(--space-2); border-radius: var(--radius-pill);
+  font-size: var(--text-2xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  background: var(--card); color: var(--foreground); border: 1px solid color-mix(in oklab, var(--mark) 55%, transparent); }
+.rounds { display: flex; flex-direction: column; gap: var(--space-2); }
+.round { display: grid; grid-template-columns: 24px 1fr 1fr 36px; align-items: center; gap: var(--space-2); }
+.round .rn { font-size: var(--text-xs); font-weight: 600; color: var(--muted-foreground); text-align: center; font-variant-numeric: tabular-nums; }
+.round.head span { font-size: var(--text-xs); font-weight: 600; color: var(--muted-foreground); text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.round .input { text-align: center; font-family: var(--font-money); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 0; }
+.round .x { width: 36px; height: 36px; min-height: 36px; color: var(--muted-foreground); box-shadow: none; }
+#add-round { width: 100%; }
+.round .input::-webkit-inner-spin-button, .round .input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.round .input { -moz-appearance: textfield; }
+
+/* Win-only: one tap and it's saved. */
+.winner-pick { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.winner { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-6) var(--space-3);
+  border-radius: var(--radius-card); border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow-sm);
+  color: var(--foreground); font: inherit; cursor: pointer; transition: transform .12s, border-color .15s, background .15s; }
+.winner:hover { border-color: color-mix(in oklab, var(--mark) 55%, transparent); background: color-mix(in oklab, var(--who-soft) 45%, var(--card)); }
+.winner:active { transform: scale(.97); }
+.winner .avatar-btn { width: 56px; height: 56px; font-size: var(--text-xl); }
+.winner strong { font-size: var(--text-base); }
+.tie-btn { width: 100%; margin-top: var(--space-2); color: var(--muted-foreground); box-shadow: none; }
+
+.check-line { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-h); cursor: pointer; }
+.check-line[hidden] { display: none; }
+.check-line > span { display: flex; flex-direction: column; }
+.check-line strong { font-size: var(--text-base); font-weight: 500; }
+.check-line .input[type=checkbox] { border-radius: 6px; }
+
+/* Entrance: the screen deals itself in. */
+#tab-games.active > * { animation: deal .45s cubic-bezier(.2, .8, .2, 1) both; }
+#tab-games.active > :nth-child(2) { animation-delay: .04s; }
+#tab-games.active > :nth-child(3) { animation-delay: .08s; }
+#tab-games.active > :nth-child(4) { animation-delay: .12s; }
+#tab-games.active > :nth-child(n+5) { animation-delay: .16s; }
+@keyframes deal { from { opacity: 0; transform: translateY(10px) scale(.985); } }

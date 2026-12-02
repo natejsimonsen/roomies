@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="/vendor/basecoat.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/form.css">
+<link rel="stylesheet" href="/games.css">
 <link rel="stylesheet" href="/desktop.css">
 </head>
 <body>
@@ -57,12 +58,15 @@
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-check-all" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+    <symbol id="i-spade" viewBox="0 0 24 24"><path d="M12 3c-1.8 3-7 6.2-7 10a4 4 0 0 0 6.6 3L10.5 21h3l-1.1-5A4 4 0 0 0 19 13c0-3.8-5.2-7-7-10Z"/></symbol>
+    <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></symbol>
   </defs>
 </svg>
 
 <header class="top">
   <h1 id="title">List</h1>
   <div class="top-actions">
+    <button id="games-exit" class="btn games-exit" data-variant="ghost" data-size="sm" hidden>Done</button>
     <button id="theme-toggle" class="btn theme-toggle" data-variant="ghost" data-size="icon"></button>
     <button id="who" class="who-chip"><span class="avatar-btn" aria-hidden="true"></span><span id="who-name">You</span><span class="sr-only">, switch person</span></button>
   </div>
@@ -135,6 +139,32 @@
   <section id="tab-notes" class="tab">
     <div class="group-head"><h2>Board</h2><span id="sticky-count" class="count"></span></div>
     <div id="board" class="board"></div>
+  </section>
+  <!-- Games: the secret one. Five quick taps anywhere opens it. -->
+  <section id="tab-games" class="tab">
+    <div id="games-range" class="seg range" role="radiogroup" aria-label="Time range"></div>
+    <div id="games-hero" class="card games-hero"></div>
+    <div class="row2">
+      <button id="score-game" class="btn"><svg class="i"><use href="#i-spade"/></svg>Score a game</button>
+      <button id="add-game" class="btn" data-variant="outline"><svg class="i"><use href="#i-plus"/></svg>Add a game</button>
+    </div>
+    <div id="games-chart-group" class="group">
+      <div class="group-head"><h2>Who's ahead</h2><span id="games-chart-note" class="count"></span></div>
+      <div class="card chart-card"><div id="games-chart" class="lead-chart"></div></div>
+    </div>
+    <div id="games-by-game" class="group" hidden>
+      <div class="group-head"><h2>By game</h2></div>
+      <div id="games-list" class="list"></div>
+    </div>
+    <div id="games-recent" class="group" hidden>
+      <div class="group-head"><h2>Played</h2><span id="games-recent-count" class="count"></span></div>
+      <div id="plays-list" class="list"></div>
+    </div>
+    <div id="games-empty" class="empty-state" hidden>
+      <svg class="i lg"><use href="#i-spade"/></svg>
+      <h2>Deal yourselves in</h2>
+      <p>Add the card games you play, then keep score here. Wins add up by day, week, month and year.</p>
+    </div>
   </section>
 </main>
 
@@ -242,10 +272,45 @@
   </form>
 </dialog>
 
+<!-- Scoring a game: points games keep a round-by-round sheet, win-only games are one tap. -->
+<dialog id="play-dialog" class="dialog" aria-labelledby="play-title">
+  <form id="play-form" method="dialog">
+    <header><h2 id="play-title">Score a game</h2><p id="play-sub"></p></header>
+    <section>
+      <div class="field"><span class="label" id="play-game-label">Game</span><div id="play-games" class="pills" role="radiogroup" aria-labelledby="play-game-label"></div></div>
+      <div id="play-body"></div>
+      <div class="field"><label class="label" for="p-date">Played on</label><input id="p-date" name="date" type="date" class="input" required></div>
+      <p id="play-error" class="error" role="alert"></p>
+    </section>
+    <footer>
+      <button value="cancel" formnovalidate class="btn" data-variant="outline">Close</button>
+      <button id="play-save" value="save" class="btn">Save</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="game-dialog" class="dialog" aria-labelledby="game-title">
+  <form id="game-form" method="dialog">
+    <header><h2 id="game-title">Add a game</h2></header>
+    <section>
+      <div class="field"><label class="label" for="g-name">Name</label><input id="g-name" name="name" class="input" autocomplete="off" placeholder="Gin rummy, Spit, Hearts…" required></div>
+      <div class="field"><span class="label" id="g-scoring-label">Scoring</span><div id="g-scoring" class="pills" role="radiogroup" aria-labelledby="g-scoring-label"></div></div>
+      <label id="g-low-field" class="check-line"><input type="checkbox" name="low_wins" class="input"><span><strong>Lowest score wins</strong><span class="muted small">Like Hearts or Golf.</span></span></label>
+      <p id="game-error" class="error" role="alert"></p>
+    </section>
+    <footer>
+      <button value="delete" id="game-delete" class="btn danger-ghost" data-variant="ghost">Delete</button>
+      <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
+      <button value="save" id="game-save" class="btn">Add game</button>
+    </footer>
+  </form>
+</dialog>
+
 <div id="toast" class="toast-lite" role="status" aria-live="polite"></div>
 
 <script src="/vendor/qrcode.min.js"></script>
 <script src="/app.js"></script>
+<script src="/games.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
 </body>
 </html>

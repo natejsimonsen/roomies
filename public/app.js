@@ -56,7 +56,7 @@ function ago(sqlTime) {
 }
 
 // ---------- rendering ----------
-const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home' };
+const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games' };
 
 function render() {
   $('#who .avatar-btn').textContent = me ? name(me)[0].toUpperCase() : '?';
@@ -66,6 +66,7 @@ function render() {
   renderMoney();
   renderNotes();
   renderHouse();
+  renderGames();
 }
 
 function renderGroceries() {
@@ -320,6 +321,8 @@ function showTab(tab) {
   $$('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
   $('#title').textContent = TITLES[tab];
+  $('#games-exit').hidden = tab !== 'games';
+  document.body.classList.toggle('games-mode', tab === 'games');
   store.set('tab', tab);
   scrollTo(0, 0);
 }

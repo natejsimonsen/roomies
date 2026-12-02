@@ -1,6 +1,6 @@
 // Network-first for the app shell so updates land immediately; cached copy only when the Mac is unreachable.
-const CACHE = 'roomies-v1';
-const SHELL = ['/', '/style.css', '/form.css', '/desktop.css', '/app.js', '/vendor/basecoat.css', '/vendor/qrcode.min.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'roomies-v2';
+const SHELL = ['/', '/style.css', '/form.css', '/desktop.css', '/games.css', '/app.js', '/games.js', '/vendor/basecoat.css', '/vendor/qrcode.min.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
