@@ -10,14 +10,27 @@ app does.
   Every write route returns the full `state()`; the client replaces its copy.
 - `public/` is served as-is. No bundler, no framework, no npm runtime
   dependencies. Scripts are classic `<script>` tags that share one global
-  scope, loaded in order: `app.js`, then `games.js`, then `history.js`. The
-  later files use helpers from `app.js` (`$`, `api`, `act`, `who`, `toast`...)
-  and `history.js` uses `dayStr`/`daysAgo` from `games.js`.
+  scope, loaded in order: `app.js`, `game-library.js`, `games.js`,
+  `history.js`. The later files use helpers from `app.js` (`$`, `api`, `act`,
+  `who`, `toast`...) and `history.js` uses `dayStr`/`daysAgo` from `games.js`.
+- `public/game-library.js` is plain data (`GAME_ICONS`, `GAME_LIBRARY`) read
+  by both sides: the page loads it as a script, and `server.js` runs it in a
+  `vm` context to give the model the icon names and hints. Keep it free of DOM
+  code. A new icon needs only an entry there; `games.js` adds every icon to the
+  sprite as `#gi-NAME`.
+- Game icons: a new or renamed game gets a stand-in at once (`icon_by =
+  'guess'`), then `queueIcon()` asks Ollama to pick from `GAME_ICONS` and sets
+  `icon_by = 'ai'`. One picked by hand (`'you'`) is never overwritten. Games
+  still on a guess are retried at startup.
 - Screens are `<section id="tab-NAME" class="tab">` switched by `showTab()`.
   Games and History aren't in the tab bar; `MODE_HOME` in `app.js` says where
   their Done button goes back to.
 - Each feature has its own CSS file on top of `style.css` (tokens, shared
-  components): `form.css`, `desktop.css`, `games.css`, `history.css`.
+  components): `form.css`, `desktop.css`, `games.css`, `scorer.css` (the
+  full-screen scorer), `history.css`.
+- The app stops polling while any `<dialog>` is open, so a sheet never
+  re-renders under someone's thumb. Anything a dialog needs to watch live
+  fetches it itself (see `watchIcon()` in `games.js`).
 
 ## Rules
 

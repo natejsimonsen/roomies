@@ -1,0 +1,143 @@
+/* The scorer: a full-screen counter, like a Magic life counter. Two panels, one per person;
+   the far one can turn to face the other side of the table. Built only from style.css tokens. */
+
+.scorer { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: var(--background); color: var(--foreground); overscroll-behavior: none; }
+.scorer[open] { display: flex; flex-direction: column; }
+.scorer::backdrop { background: var(--background); }
+.scorer, .scorer * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.scorer input { -webkit-user-select: text; user-select: text; }
+
+/* Top: close, the game (tap to switch), shuffle, options. */
+.sc-top { position: relative; flex: none; display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: var(--space-1);
+  padding: calc(env(safe-area-inset-top) + var(--space-2)) var(--space-2) var(--space-2); }
+.sc-top > .btn { color: var(--muted-foreground); box-shadow: none; }
+.sc-game { justify-self: center; display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0; height: 44px;
+  padding: 0 var(--space-3) 0 var(--space-1); border: 0; border-radius: var(--radius-pill); background: none; color: var(--foreground);
+  font: inherit; cursor: pointer; transition: background .15s; }
+.sc-game:hover { background: var(--muted); }
+.sc-game .gtile { width: 34px; height: 34px; border-radius: 50%; }
+#sc-game-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-size: var(--text-lg);
+  font-weight: 700; letter-spacing: -0.01em; }
+.sc-game > .i { width: 16px; height: 16px; color: var(--muted-foreground); }
+.sc-game.shuffling #sc-game-name { color: var(--primary); }
+.dark .sc-game.shuffling #sc-game-name { color: var(--primary-strong); }
+.sc-game.shuffling .gtile { animation: wobble .12s linear infinite alternate; }
+@keyframes wobble { from { rotate: -8deg; } to { rotate: 8deg; } }
+
+.sc-menu { position: absolute; z-index: 5; top: calc(100% - var(--space-1)); right: var(--space-2); min-width: 220px; padding: var(--space-1);
+  border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--popover); box-shadow: var(--shadow-lg);
+  display: flex; flex-direction: column; animation: menu-in .14s ease-out; }
+.sc-menu[hidden] { display: none; }
+@keyframes menu-in { from { opacity: 0; translate: 0 -4px; } }
+.sc-menu > * { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius);
+  background: none; color: var(--foreground); font: inherit; font-size: var(--text-base); text-align: left; cursor: pointer; }
+.sc-menu > :hover { background: var(--muted); }
+.sc-menu > * > .i { color: var(--muted-foreground); }
+.sc-menu [aria-checked="true"]::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
+.sc-menu [hidden] { display: none; }
+.sc-date span { flex: 1; }
+.sc-date .input { width: auto; height: 34px; padding: 0 var(--space-2); font-size: var(--text-sm); }
+
+/* Body: far panel, the round bar, near panel. */
+.sc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3);
+  width: 100%; max-width: 760px; margin: 0 auto; }
+.sc-panel { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; isolation: isolate;
+  border-radius: 28px; background: color-mix(in oklab, var(--who-soft) 55%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--who) 14%, transparent); transition: background .25s, box-shadow .25s; }
+.sc-panel[data-leading] { background: color-mix(in oklab, var(--who-soft) 92%, var(--card));
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--who) 55%, transparent), var(--shadow-md); }
+.scorer.flip .sc-panel.far { rotate: 180deg; }
+
+.sc-zone { position: relative; display: flex; align-items: center; padding: 0 var(--space-5); border: 0; background: none; color: var(--who);
+  font: inherit; cursor: pointer; touch-action: none; transition: background .12s; }
+.sc-zone.minus { justify-content: flex-start; }
+.sc-zone.plus { justify-content: flex-end; }
+.sc-zone > span { font-family: var(--font-money); font-size: 34px; font-weight: 500; line-height: 1; opacity: .55; }
+.sc-zone.down { background: color-mix(in oklab, var(--who) 12%, transparent); }
+.sc-zone:focus-visible { outline: 3px solid var(--ring); outline-offset: -6px; border-radius: 24px; }
+.sc-zone.minus.down { background: linear-gradient(to right, color-mix(in oklab, var(--who) 14%, transparent), transparent); }
+.sc-zone.plus.down { background: linear-gradient(to left, color-mix(in oklab, var(--who) 14%, transparent), transparent); }
+
+.sc-info { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  pointer-events: none; text-align: center; }
+.sc-info .who { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-base); font-weight: 600; }
+.sc-total { font-family: var(--font-money); font-size: clamp(64px, min(22vw, 16dvh), 168px); font-weight: 700; letter-spacing: -0.05em;
+  line-height: .95; font-variant-numeric: tabular-nums; color: var(--foreground); }
+.sc-total.bump { animation: bump .22s cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes bump { 40% { scale: 1.06; } }
+.sc-delta { min-height: 1.4em; font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--who); }
+.sc-target { width: min(60%, 220px); height: 4px; margin-top: var(--space-2); border-radius: var(--radius-pill); overflow: hidden;
+  background: color-mix(in oklab, var(--who) 16%, transparent); }
+.sc-target[hidden] { display: none; }
+.sc-target i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--who); transition: width .3s cubic-bezier(.2, .8, .2, 1); }
+
+/* The number that floats up from a tap. */
+.sc-pop { position: absolute; top: calc(50% - 34px); z-index: 2; pointer-events: none; font-family: var(--font-money); font-size: var(--text-xl); font-weight: 700;
+  color: var(--who); animation: pop .7s cubic-bezier(.2, .8, .2, 1) forwards; }
+.sc-zone.minus .sc-pop { left: var(--space-4); }
+.sc-zone.plus .sc-pop { right: var(--space-4); }
+@keyframes pop { from { opacity: 1; translate: 0 -50%; scale: .8; } 30% { scale: 1.15; } to { opacity: 0; translate: 0 -160%; scale: 1; } }
+
+.sc-mid { flex: none; display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: var(--space-2); min-height: 48px; }
+.sc-mid .btn { box-shadow: none; }
+#sc-undo { color: var(--muted-foreground); }
+#sc-undo:disabled { opacity: .35; }
+.sc-round { text-align: center; font-size: var(--text-sm); font-weight: 600; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.sc-mid[data-over] .sc-round { color: var(--foreground); font-size: var(--text-base); }
+
+/* Win-only games: two big buttons and a tie. */
+.sc-win { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); border: 0;
+  color: var(--foreground); font: inherit; cursor: pointer; transition: scale .12s, background .2s; }
+.sc-win:active { scale: .98; background: color-mix(in oklab, var(--who-soft) 92%, var(--card)); }
+.sc-win .avatar-btn { width: 64px; height: 64px; font-size: var(--text-2xl); pointer-events: none; }
+.sc-win strong { font-family: var(--font-display); font-size: var(--text-2xl); letter-spacing: -0.02em; }
+.scorer[data-kind="win"] .sc-mid { grid-template-columns: 1fr auto; padding: 0 var(--space-2); }
+.scorer[data-kind="win"] .sc-round { text-align: left; }
+
+/* Round sheet: type the points instead. */
+.sc-sheet { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3) var(--space-1) var(--space-6); }
+.scorer[data-view="sheet"] .sc-body { max-width: 520px; }
+
+/* Bottom: the clock and Save. */
+.sc-error { flex: none; margin: var(--space-2) var(--space-4) 0; text-align: center; }
+.sc-bottom { flex: none; display: flex; align-items: center; gap: var(--space-3); width: 100%; max-width: 760px; margin: 0 auto;
+  padding: var(--space-3) var(--space-3) calc(env(safe-area-inset-bottom) + var(--space-3)); }
+.sc-clock { flex: 1; padding-left: var(--space-2); font-family: var(--font-money); font-size: var(--text-base); font-weight: 600;
+  font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+#play-save { flex: 0 1 60%; height: 52px; border-radius: var(--radius-card); font-size: var(--text-base); }
+#play-save[hidden] { display: none; }
+#play-save[data-ready] { animation: ready 1.6s ease-in-out infinite; }
+@keyframes ready { 50% { box-shadow: 0 0 0 6px var(--ring-soft), var(--shadow-accent); } }
+
+/* After saving: who won, the score, rematch. */
+.sc-result { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; padding: var(--space-6);
+  background: radial-gradient(120% 70% at 50% 30%, color-mix(in oklab, var(--who-soft, var(--primary-soft)) 90%, transparent), var(--background) 70%), var(--background);
+  animation: res-in .35s cubic-bezier(.2, .8, .2, 1); }
+.sc-result[hidden] { display: none; }
+@keyframes res-in { from { opacity: 0; scale: .98; } }
+.res-card { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); width: min(100%, 360px); text-align: center; }
+.res-card .gtile { margin-bottom: var(--space-2); }
+.sc-result[data-person] .res-card .gtile { background: var(--who-soft); color: var(--who); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--who) 25%, transparent); }
+.res-game { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--muted-foreground); }
+.res-card h2 { margin: 0; font-family: var(--font-display); font-size: var(--text-display); font-weight: 800; letter-spacing: -0.035em; line-height: 1.05; }
+.res-score { display: flex; align-items: baseline; gap: var(--space-3); margin: var(--space-1) 0 0; font-family: var(--font-money); font-size: var(--text-2xl);
+  font-weight: 700; font-variant-numeric: tabular-nums; }
+.res-score span { color: var(--who); }
+.res-score i { font-style: normal; color: var(--muted-foreground); }
+.res-record { margin: 0; font-size: var(--text-sm); }
+.res-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); width: 100%; margin-top: var(--space-6); }
+.res-actions .btn { height: 48px; }
+.sc-result .link { margin-top: var(--space-3); font-size: var(--text-sm); color: var(--muted-foreground); }
+
+/* Phone on its side: panels side by side, the round bar between them. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .sc-body { flex-direction: row; max-width: none; }
+  .sc-mid { grid-template-columns: 1fr; grid-auto-rows: auto; align-content: center; justify-items: center; width: 108px; }
+  .sc-round { order: -1; }
+  .scorer.flip .sc-panel.far { rotate: none; }
+  .sc-total { font-size: clamp(56px, 22dvh, 140px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-pop, .sc-total.bump, .sc-result, #play-save[data-ready] { animation: none; }
+}

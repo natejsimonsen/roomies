@@ -51,16 +51,37 @@ body.mode-screen .top h1 { white-space: nowrap; }
 .stats strong { font-family: var(--font-money); font-size: var(--text-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
 .stats small { font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 500; color: var(--muted-foreground); }
 
-#tab-games > .row2 { margin-bottom: var(--space-6); }
+/* Score | shuffle | Games */
+.games-actions { display: grid; grid-template-columns: 1fr auto auto; gap: var(--space-2); margin-bottom: var(--space-6); }
+.games-actions .btn { min-width: 0; }
+.games-actions #score-game span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#random-game { width: var(--control-h); height: var(--control-h); }
+
+/* A game's icon on a soft tile. Inside a row with data-person it takes the winner's color. */
+.gtile { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--radius);
+  background: var(--primary-soft); color: var(--primary-strong); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 14%, transparent); }
+[data-person] > .gtile, [data-person] .gtile.ico { background: var(--who-soft); color: var(--who);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--who) 22%, transparent); }
+.gtile.lg { width: 56px; height: 56px; border-radius: var(--radius-card); }
+.gtile.lg .i { width: 28px; height: 28px; stroke-width: 1.7; }
+.gtile.pending { background: var(--muted); color: var(--muted-foreground); box-shadow: none; }
+.link-quiet { border: 0; background: none; padding: var(--space-2) 0; cursor: pointer; font: inherit; }
+.link-quiet.count { color: var(--primary); }
+.dark .link-quiet.count { color: var(--primary-strong); }
+.quiet-row .sub { font-size: var(--text-sm); }
 
 /* Calendar: GitHub-contributions grid. Color = who won the day, shade = how many games. */
 .cal-card { gap: var(--space-3); padding: var(--space-4); }
-.cal-scroll { overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--space-1)); padding: 2px var(--space-1); }
+.cal-scroll { overflow-x: auto; scrollbar-width: none; padding-block: 2px; }
 .cal-scroll::-webkit-scrollbar { display: none; }
 .cal-grid { --cell: 13px; display: grid; width: max-content;
   grid-template-columns: 26px repeat(var(--cols), var(--cell)); grid-template-rows: 16px repeat(7, var(--cell)); gap: 3px; }
-.cal-month { grid-row: 1; font-size: 10px; color: var(--muted-foreground); white-space: nowrap; }
-.cal-wd { grid-column: 1; font-size: 10px; line-height: var(--cell); color: var(--muted-foreground); }
+.cal-month { grid-row: 1; align-self: end; font-size: 10px; line-height: 1; color: var(--muted-foreground); white-space: nowrap; }
+/* The weekday column stays put while the weeks scroll under it. */
+.cal-wd, .cal-wd-bg { position: sticky; left: 0; z-index: 1; grid-column: 1; }
+/* Covers the day rows only, so month names scroll by in full above it. */
+.cal-wd-bg { grid-row: 2 / -1; margin-right: -3px; background: linear-gradient(to right, var(--card) 85%, transparent); }
+.cal-wd { font-size: 10px; line-height: var(--cell); color: var(--muted-foreground); }
 .cal-grid .cell { width: var(--cell); height: var(--cell); padding: 0; border: 0; border-radius: 3px; cursor: pointer;
   background: var(--muted); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 4%, transparent); }
 .cell[data-level="1"] { background: color-mix(in oklab, var(--mark, var(--muted-foreground)) 38%, var(--card)); }
@@ -84,10 +105,9 @@ body.mode-screen .top h1 { white-space: nowrap; }
 .cal-legend .cal-shade i[data-level="2"] { background: color-mix(in oklab, var(--mark) 68%, var(--card)); }
 
 /* By game + played rows */
-.game-row, .play-row { cursor: pointer; transition: background .15s; }
-.game-row:active, .play-row:active { background: var(--accent); }
-.game-row { padding-right: var(--space-1); }
-.game-row .edit-game { color: var(--muted-foreground); box-shadow: none; }
+.game-row, .play-row, .gs-row, .gs-lib, .gs-custom { cursor: pointer; transition: background .15s; }
+:is(.game-row, .play-row, .gs-row, .gs-lib, .gs-custom):active { background: var(--accent); }
+@media (hover: hover) { :is(.game-row, .play-row, .gs-row, .gs-lib, .gs-custom):hover { background: color-mix(in oklab, var(--accent) 55%, transparent); } }
 .record { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .record .nums { font-family: var(--font-money); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
 .record b { color: var(--foreground); }
@@ -132,6 +152,61 @@ body.mode-screen .top h1 { white-space: nowrap; }
 .winner .avatar-btn { width: 56px; height: 56px; font-size: var(--text-xl); }
 .winner strong { font-size: var(--text-base); }
 .tie-btn { width: 100%; margin-top: var(--space-2); color: var(--muted-foreground); box-shadow: none; }
+
+/* The Games sheet: search on top, your games, then the library by kind. */
+.dialog.tall > form { height: calc(100dvh - var(--space-8)); }
+.gs-head { display: flex; align-items: center; justify-content: space-between; }
+.gs-head .btn { margin-right: calc(-1 * var(--space-2)); color: var(--muted-foreground); box-shadow: none; }
+.gs-search { position: relative; margin-top: var(--space-3); }
+.gs-search .i { position: absolute; left: 12px; top: 50%; translate: 0 -50%; color: var(--muted-foreground); pointer-events: none; }
+#gs-q { padding-left: 38px; height: var(--control-h); font-size: var(--text-input); }
+#gs-list { gap: var(--space-5); padding-top: var(--space-4); }
+#gs-list .group { margin: 0; }
+.gs-row .gs-chev, .gs-lib .gs-add { display: grid; place-items: center; width: 32px; height: 32px; margin-right: var(--space-1); flex: none;
+  border-radius: 50%; color: var(--muted-foreground); }
+.gs-lib .gs-add { background: var(--primary-soft); color: var(--primary-strong); }
+.gs-lib .gtile { background: var(--muted); color: var(--muted-foreground); box-shadow: none; }
+.gs-lib.adding { opacity: .5; pointer-events: none; }
+.gs-note { margin: calc(-1 * var(--space-2)) 0 0; font-size: var(--text-xs); color: var(--muted-foreground); }
+.gs-random { display: flex; align-items: center; gap: var(--space-3); width: 100%; padding: var(--space-3) var(--space-4); text-align: left;
+  border: 1px dashed color-mix(in oklab, var(--primary) 45%, var(--border)); border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--primary-soft) 55%, var(--card)); color: var(--foreground); font: inherit; cursor: pointer; }
+.gs-random > span:last-child { display: flex; flex-direction: column; }
+.gs-random strong { font-size: var(--text-base); }
+.gs-random:active { transform: scale(.99); }
+
+/* One game */
+.gd-head { flex-direction: row !important; align-items: center; gap: var(--space-3) !important; }
+.gd-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gd-record { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-card);
+  border: 1px solid var(--border); background: var(--card); }
+.gd-record .faceoff strong { font-size: 40px; }
+.gd-facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3) var(--space-4); margin: 0; }
+.gd-facts dt { font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted-foreground); }
+.gd-facts dd { margin: 2px 0 0; font-size: var(--text-base); font-weight: 600; font-variant-numeric: tabular-nums; }
+.gd-facts dd span { display: inline-flex; align-items: center; gap: 6px; margin-right: var(--space-3); }
+#gd-body .group { margin: 0; }
+#gd-body .row { --row-inset: calc(var(--space-4) + 8px + var(--space-3)); }
+#gd-body .amt { padding-right: var(--space-3); font-family: var(--font-money); font-weight: 700; font-variant-numeric: tabular-nums; }
+.gd-dot { --mark: var(--who, var(--muted-foreground)); }
+
+/* Editing a game: the icon and who chose it, then every icon to pick from. */
+.icon-now { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.icon-now .muted { flex: 1; min-width: 12ch; }
+.icon-now .btn { color: var(--primary); box-shadow: none; }
+.dark .icon-now .btn { color: var(--primary-strong); }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--space-1); margin-top: var(--space-3); }
+.icon-grid label { display: grid; cursor: pointer; }
+.icon-grid input { position: absolute; opacity: 0; pointer-events: none; }
+.icon-grid span { display: grid; place-items: center; height: 44px; border-radius: var(--radius); color: var(--muted-foreground);
+  transition: background .15s, color .15s; }
+.icon-grid label:hover span { background: var(--muted); color: var(--foreground); }
+.icon-grid input:checked + span { background: var(--primary); color: var(--primary-foreground); }
+.icon-grid input:focus-visible + span { outline: 2px solid var(--ring); outline-offset: 1px; }
+#g-points-fields { display: flex; flex-direction: column; gap: var(--space-4); }
+#g-points-fields[hidden] { display: none; }
+.target-line { display: flex; align-items: center; gap: var(--space-3); }
+.target-line .input { width: 120px; flex: none; font-family: var(--font-money); font-variant-numeric: tabular-nums; }
 
 .check-line { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-h); cursor: pointer; }
 .check-line[hidden] { display: none; }

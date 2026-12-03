@@ -21,9 +21,14 @@ npm dependencies at runtime, and a single SQLite database.
 - **Notes.** A board of sticky notes, with optional reminder dates.
 - **Home.** The address and Wi-Fi, one tap to copy, with a QR code guests can
   scan to join.
-- **Games.** Tap five times quickly anywhere to open it. Keep score round by
-  round or just tap who won, then see who's ahead today, this week, month or
-  year, plus a GitHub-style calendar of who won each day.
+- **Games.** Tap five times quickly anywhere to open it. Pick from a library
+  of about 150 card, board, dice and games-room games, or add your own; the
+  local model gives each one an icon. Scoring is a full-screen counter: tap a
+  side for +1, hold for +10, round by round (or type rounds into a sheet), with
+  a "play to" target, a game clock and a rematch button. "Score a game" picks up
+  the last game you played, and the dice button shuffles you a random one. Then
+  see who's ahead today, this week, month or year, each game's all-time record,
+  and a GitHub-style calendar of who won each day.
 - **History.** Nothing is ever really deleted. A quiet link at the bottom of
   Home shows every change either of you has made, lets you restore anything
   removed, and downloads the whole database as JSON.
@@ -42,7 +47,7 @@ npm start            # http://127.0.0.1:3456
 The first time you open it, it asks for your names. Pick who's holding the
 phone and it remembers.
 
-Receipt scanning needs Ollama running with a vision model:
+Receipt scanning and game icons need Ollama running with a vision model:
 
 ```sh
 ollama pull gemma4:12b
@@ -124,7 +129,8 @@ receive-only so it can never change the originals.
 - `server.js`: the HTTP server, SQLite schema and migrations, the JSON API,
   receipt scanning, the change log and weekly backups.
 - `public/`: the app. `app.js` is the core (list, money, scan, notes, home);
-  `games.js` and `history.js` are the two hidden screens. Styles are
+  `games.js` and `history.js` are the two hidden screens. `game-library.js` is
+  the game library and icon set, shared with the server. Styles are
   [Basecoat](https://basecoatui.com) (shadcn/ui as plain CSS) plus `style.css`
   for tokens and shared components.
 - Clients poll `/api/version` every few seconds and re-fetch when anything

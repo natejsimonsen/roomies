@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
+const vm = require('node:vm');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT || 3456);
@@ -100,6 +101,10 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+// Game icons (picked by the local model), a "play to" target, and how long a play took.
+for (const [t, col, type] of [['games', 'icon', 'TEXT'], ['games', 'icon_by', 'TEXT'], ['games', 'target', 'INTEGER NOT NULL DEFAULT 0'], ['plays', 'duration', 'INTEGER']])
+  if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = ?`).get(col))
+    db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${type}`);
 // Deletes only mark a row; the History screen can bring it back.
 for (const t of ['expenses', 'recurring', 'groceries', 'stickies', 'games', 'plays'])
   if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'deleted_at'`).get())
@@ -208,6 +213,25 @@ function sharesFor(body, amount) {
   return evenShares(amount, people().map(p => p.id));
 }
 
+// All-time numbers per game (state's plays only reach back a year).
+function gameStats() {
+  const out = {};
+  for (const p of db.prepare(`SELECT p.game_id, p.date, p.winner, p.rounds, p.duration, g.low_wins FROM plays p
+      JOIN games g ON g.id = p.game_id WHERE p.deleted_at IS NULL`).all()) {
+    const s = out[p.game_id] ??= { n: 0, wins: {}, ties: 0, last: null, best: {}, secs: 0, timed: 0 };
+    s.n++;
+    if (p.winner == null) s.ties++; else s.wins[p.winner] = (s.wins[p.winner] || 0) + 1;
+    if (!s.last || p.date > s.last) s.last = p.date;
+    if (p.duration) { s.secs += p.duration; s.timed++; }
+    if (!p.rounds) continue;
+    const totals = {};
+    for (const r of JSON.parse(p.rounds)) for (const [id, v] of Object.entries(r)) totals[id] = (totals[id] || 0) + Number(v);
+    for (const [id, v] of Object.entries(totals))
+      if (!(id in s.best) || (p.low_wins ? v < s.best[id] : v > s.best[id])) s.best[id] = v;
+  }
+  return out;
+}
+
 function state() {
   materializeRecurring();
   return {
@@ -224,6 +248,7 @@ function state() {
     house: db.prepare('SELECT address, wifi_ssid, wifi_password, wifi_security FROM house WHERE id = 1').get(),
     recurring: db.prepare('SELECT * FROM recurring WHERE deleted_at IS NULL ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
     games: db.prepare('SELECT * FROM games WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE').all(),
+    game_stats: gameStats(),
     // A year back covers every range the games overview shows.
     plays: db.prepare("SELECT * FROM plays WHERE deleted_at IS NULL AND date >= date('now', 'localtime', '-366 days') ORDER BY date DESC, id DESC").all()
       .map(p => ({ ...p, rounds: p.rounds ? JSON.parse(p.rounds) : null })),
@@ -267,6 +292,51 @@ async function ollama(message, extra = {}) {
 }
 
 const round2 = n => Math.round(n * 100) / 100;
+
+// ---------- game icons, picked by the local model ----------
+// public/game-library.js is plain data the page also loads; read it here for the icon list.
+const { GAME_ICONS, GAME_LIBRARY } = (() => {
+  const ctx = {};
+  vm.runInNewContext(fs.readFileSync(path.join(PUBLIC, 'game-library.js'), 'utf8') + ';this.GAME_ICONS = GAME_ICONS; this.GAME_LIBRARY = GAME_LIBRARY;', ctx);
+  return ctx;
+})();
+// A name that's there and not already one of your games (keeping a game's own name is fine).
+function gameName(body, before) {
+  const n = String(body.name ?? '').trim();
+  if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
+  if (n.toLowerCase() !== before?.name.toLowerCase() && db.prepare('SELECT 1 FROM games WHERE deleted_at IS NULL AND name = ? COLLATE NOCASE').get(n))
+    throw Object.assign(new Error(`You already have ${n}`), { code: 400 });
+  return n;
+}
+const libraryGame = name => GAME_LIBRARY.find(l => l[0].toLowerCase() === String(name).trim().toLowerCase());
+// Shown at once while the model thinks: the library's icon, an icon whose name is in the title, or a hand of cards.
+function guessIcon(name) {
+  const words = String(name).toLowerCase().match(/[a-z]+/g) || [];
+  return libraryGame(name)?.[5] || Object.keys(GAME_ICONS).find(k => words.some(w => w === k || w === k + 's')) || 'cards';
+}
+async function pickIcon(id) {
+  const g = row('games', id);
+  if (!g || g.deleted_at || g.icon_by === 'you') return;
+  const lib = libraryGame(g.name);
+  const t = Date.now();
+  const reply = await ollama({
+    content: `You're choosing an icon for the game "${g.name}"${lib ? ` (${lib[1].toLowerCase()} game: ${lib[6]})` : ''} in a minimalist scoreboard app. `
+      + `Pick the one icon that best captures what the game is about: its name, theme or what it feels like to play. Prefer a specific, evocative match over a generic card icon.\n\n`
+      + Object.entries(GAME_ICONS).map(([k, [hint]]) => `${k}: ${hint}`).join('\n'),
+  }, { format: { type: 'object', properties: { icon: { type: 'string', enum: Object.keys(GAME_ICONS) } }, required: ['icon'] } });
+  // The model sometimes trails extra text after the JSON; the icon name is all we need.
+  const out = { icon: reply.match(/"icon"\s*:\s*"([a-z-]+)"/)?.[1] };
+  const now = row('games', id);
+  // Someone picked one by hand or renamed it while the model was thinking.
+  if (!now || now.deleted_at || now.icon_by === 'you' || now.name !== g.name || !GAME_ICONS[out.icon]) return;
+  db.prepare("UPDATE games SET icon = ?, icon_by = 'ai' WHERE id = ?").run(out.icon, id);
+  console.log(`icon for ${g.name}: ${out.icon} (${((Date.now() - t) / 1000).toFixed(1)}s)`);
+  if (out.icon !== now.icon) log(null, 'games', 'edit', `picked the ${out.icon} icon for ${DESCRIBE.games(now)}`, { table: 'games', id, data: { before: now } });
+  bump();
+}
+// One at a time, behind any receipt scan already using the model.
+let iconQueue = Promise.resolve();
+const queueIcon = id => { iconQueue = iconQueue.then(() => pickIcon(id)).catch(err => console.error('icon', err.message)); };
 
 // Two passes: the model reads digits far more accurately when it only has to
 // transcribe, and extracts fields more reliably from text than from pixels.
@@ -498,6 +568,13 @@ function backup({ force = false } = {}) {
 backup();
 setInterval(backup, 6 * 60 * 60 * 1000);
 
+// Games without the model's icon yet (added before icons, or while Ollama was down) get a stand-in now
+// and the model's pick shortly after.
+for (const g of db.prepare("SELECT * FROM games WHERE deleted_at IS NULL AND (icon IS NULL OR icon_by = 'guess')").all()) {
+  if (!g.icon) db.prepare("UPDATE games SET icon = ?, icon_by = 'guess' WHERE id = ?").run(guessIcon(g.name), g.id);
+  queueIcon(g.id);
+}
+
 const routes = {
   'GET /api/state': () => state(),
   'GET /api/version': () => ({ version }),
@@ -656,20 +733,30 @@ const routes = {
   },
 
   'POST /api/games': ({ body, actor }) => {
-    const n = String(body.name ?? '').trim();
-    if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
-    const { lastInsertRowid } = db.prepare('INSERT INTO games (name, scoring, low_wins) VALUES (?, ?, ?)')
-      .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0);
-    logRow(actor, 'add', 'added', 'games', Number(lastInsertRowid));
+    const n = gameName(body);
+    const lib = libraryGame(n);
+    const icon = GAME_ICONS[body.icon] ? body.icon : guessIcon(n);
+    const { lastInsertRowid } = db.prepare('INSERT INTO games (name, scoring, low_wins, target, icon, icon_by) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(n, (body.scoring ?? lib?.[2]) === 'win' ? 'win' : 'points', (body.low_wins ?? lib?.[3]) ? 1 : 0,
+        Math.max(0, Math.round(Number(body.target ?? lib?.[4]) || 0)), icon, GAME_ICONS[body.icon] ? 'you' : 'guess');
+    const id = Number(lastInsertRowid);
+    logRow(actor, 'add', 'added', 'games', id);
+    if (!GAME_ICONS[body.icon]) queueIcon(id);
     bump();
+    return { ...state(), added: id };
   },
+  // icon: a name sets it by hand, 'auto' hands it back to the model.
   'PATCH /api/games/:id': ({ id, body, actor }) => {
-    const n = String(body.name ?? '').trim();
-    if (!n) throw Object.assign(new Error('Give the game a name'), { code: 400 });
     const before = row('games', id);
-    db.prepare('UPDATE games SET name = ?, scoring = ?, low_wins = ? WHERE id = ?')
-      .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0, id);
+    if (!before) throw Object.assign(new Error('No such game'), { code: 400 });
+    const n = gameName(body, before);
+    const hand = GAME_ICONS[body.icon] ? body.icon : null;
+    const repick = body.icon === 'auto' || (!hand && before.icon_by !== 'you' && n !== before.name);
+    db.prepare('UPDATE games SET name = ?, scoring = ?, low_wins = ?, target = ?, icon = ?, icon_by = ? WHERE id = ?')
+      .run(n, body.scoring === 'win' ? 'win' : 'points', body.low_wins ? 1 : 0, Math.max(0, Math.round(Number(body.target) || 0)),
+        hand || (repick ? guessIcon(n) : before.icon), hand ? 'you' : repick ? 'guess' : before.icon_by, id);
     log(actor, 'games', 'edit', `edited the game ${DESCRIBE.games(row('games', id))}`, { table: 'games', id, data: { before } });
+    if (repick) queueIcon(id);
     bump();
   },
   'DELETE /api/games/:id': ({ id, actor }) => {
@@ -693,10 +780,13 @@ const routes = {
       const top = ids.filter(id => total(id) === best);
       winner = top.length === 1 ? top[0] : null;
     } else if (winner != null && !ids.includes(winner)) throw Object.assign(new Error('Pick who won'), { code: 400 });
-    const { lastInsertRowid } = db.prepare('INSERT INTO plays (game_id, date, winner, rounds) VALUES (?, ?, ?, ?)')
-      .run(game.id, body.date || localDate(), winner, rounds && JSON.stringify(rounds));
+    // How long it took, if the scorer timed it; anything over six hours is a sheet left open overnight.
+    const secs = Math.round(Number(body.duration) || 0);
+    const { lastInsertRowid } = db.prepare('INSERT INTO plays (game_id, date, winner, rounds, duration) VALUES (?, ?, ?, ?, ?)')
+      .run(game.id, body.date || localDate(), winner, rounds && JSON.stringify(rounds), secs > 0 && secs < 6 * 3600 ? secs : null);
     logRow(actor, 'add', 'recorded', 'plays', Number(lastInsertRowid));
     bump();
+    return { ...state(), added: Number(lastInsertRowid) };
   },
   'DELETE /api/plays/:id': ({ id, actor }) => { softDelete(actor, 'plays', id); bump(); },
 
