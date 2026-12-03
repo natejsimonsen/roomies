@@ -227,6 +227,45 @@ function openHouse() {
 }
 $('#house-edit').onclick = openHouse;
 
+// ---------- notifications (ntfy) ----------
+const NTFY_STORE = { ios: ['App Store', 'https://apps.apple.com/app/ntfy/id1625396347'], android: ['Google Play', 'https://play.google.com/store/apps/details?id=io.heckel.ntfy'] };
+const platform = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  ? 'ios' : /Android/.test(navigator.userAgent) ? 'android' : null;
+async function openNotify() {
+  if (!me) return openWho();
+  const d = $('#notify-dialog');
+  const other = S.people.find(p => !isMe(p.id));
+  $('#notify-sub').textContent = `When ${who(other?.id)} adds a note, you'll get a notification on this phone.`;
+  $('#notify-body').innerHTML = `<p class="muted small">Loading…</p>`;
+  d.showModal();
+  let n;
+  try { n = await api('GET', `/api/notify?click=${encodeURIComponent(location.origin)}`); }
+  catch (err) { $('#notify-body').innerHTML = `<p class="muted small">${esc(err.message)}</p>`; return; }
+  const os = platform(), stores = os ? [NTFY_STORE[os]] : Object.values(NTFY_STORE);
+  const host = new URL(n.server).host;
+  $('#notify-body').innerHTML = `<ol class="ntfy-steps">
+    <li><strong>Get the free ntfy app</strong>
+      <p>It delivers the notifications. No account needed.</p>
+      <div class="ntfy-actions">${stores.map(([label, url]) => `<a class="btn" data-variant="outline" href="${url}" target="_blank" rel="noopener">${label}</a>`).join('')}</div></li>
+    <li><strong>Subscribe to your topic</strong>
+      <p>${os === 'android' ? 'Tap below to subscribe in ntfy. Or open ntfy, tap +, and paste the topic.' : 'Copy the topic, then open ntfy, tap +, paste it and tap Subscribe.'}</p>
+      ${os === 'android' ? `<div class="ntfy-actions"><a class="btn" href="ntfy://${host}/${n.topic}?display=Roomies">Subscribe in ntfy</a></div>` : ''}
+      <div class="ntfy-topic"><code>${esc(n.topic)}</code><button type="button" class="btn copy" data-variant="outline" data-size="icon" data-ntfy-copy aria-label="Copy topic" title="Copy topic">${icon('copy')}</button></div></li>
+    <li><strong>Send yourself a test</strong>
+      <p>If it shows up, you're set.</p>
+      <div class="ntfy-actions"><button type="button" class="btn" data-variant="outline" data-ntfy-test>Send a test</button></div></li>
+  </ol>`;
+  $('[data-ntfy-copy]').onclick = () => copyText(n.topic, 'Topic');
+  $('[data-ntfy-test]').onclick = async e => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try { await api('POST', '/api/notify/test'); toast('Test sent. Check your notifications'); }
+    catch (err) { toast(err.message); }
+    finally { b.disabled = false; }
+  };
+}
+$('#open-notify').onclick = openNotify;
+
 // ---------- sticky-note board ----------
 const STICKY_COLORS = ['yellow', 'pink', 'blue', 'green', 'orange', 'purple'];
 const TILTS = [-2.2, 1.6, -1.1, 2.4, -1.8, 1];

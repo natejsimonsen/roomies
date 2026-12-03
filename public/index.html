@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="/form.css">
 <link rel="stylesheet" href="/games.css">
 <link rel="stylesheet" href="/history.css">
+<link rel="stylesheet" href="/notify.css">
 <link rel="stylesheet" href="/desktop.css">
 </head>
 <body>
@@ -137,6 +138,7 @@
       <div class="group-head"><h2>Address &amp; Wi-Fi</h2><button id="house-edit" class="btn" data-variant="ghost" data-size="sm">Edit</button></div>
       <div id="house" class="house-cards"></div>
     </div>
+    <button id="open-notify" class="history-link"><svg class="i"><use href="#i-bell"/></svg><span>Notifications</span><svg class="i chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
     <button id="open-history" class="history-link"><svg class="i"><use href="#i-history"/></svg><span>History &amp; backup</span><svg class="i chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
   </section>
 
@@ -278,6 +280,15 @@
       <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
       <button value="save" class="btn">Save</button>
     </footer>
+  </form>
+</dialog>
+
+<!-- Notification setup: this phone subscribes to its own ntfy topic. -->
+<dialog id="notify-dialog" class="dialog" aria-labelledby="notify-title">
+  <form method="dialog">
+    <header><h2 id="notify-title">Notifications</h2><p id="notify-sub"></p></header>
+    <section id="notify-body"></section>
+    <footer><button value="close" class="btn" data-variant="outline">Done</button></footer>
   </form>
 </dialog>
 

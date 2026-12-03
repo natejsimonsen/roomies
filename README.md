@@ -85,6 +85,29 @@ cd android
 ./gradlew assembleRelease -ProomiesUrl=https://your-machine.your-tailnet.ts.net
 ```
 
+### Notifications
+
+When one of you adds a note, the other gets a notification through
+[ntfy](https://ntfy.sh), worded like the History screen ("Nate added the note
+…"). `NOTIFY` in `server.js` lists which changes send one.
+
+To turn it on, open **Home → Notifications** on each phone. It links to the
+ntfy app, subscribes to that person's topic (one tap on Android; copy and paste
+on iPhone) and can send a test. The first time a phone opens it, the server
+writes `data/ntfy.json` with a long random topic per person:
+
+```json
+{
+  "server": "https://ntfy.sh",
+  "click": "https://<your-machine>.<tailnet>.ts.net",
+  "topics": { "1": "roomies-<random>", "2": "roomies-<random>" }
+}
+```
+
+Topics on ntfy.sh are public to anyone who knows the name, which is why
+they're random. `click` is what opens when you tap a notification. You can
+point `server` at your own ntfy; the file is read on every send.
+
 ## Backups
 
 Once a week the server writes a snapshot to `BACKUP_DIR`: a copy of the

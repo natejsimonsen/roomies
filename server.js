@@ -405,6 +405,40 @@ const insEvent = db.prepare(`INSERT INTO events (person, section, action, summar
   VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`);
 function log(actor, section, action, summary, { table = null, id = null, data = null, at = null } = {}) {
   insEvent.run(actor ?? null, section, action, summary, table, id, data == null ? null : JSON.stringify(data), at);
+  if (!at && NOTIFY.has(`${section} ${action}`)) notify(actor, summary);
+}
+
+// Which logged changes ping the other person's phone, as "section action".
+const NOTIFY = new Set(['notes add']);
+// Push a change to the other person's phone through ntfy. Off until a phone opens notification
+// setup, which writes DATA_DIR/ntfy.json with a random topic per person (see ntfyConfig).
+// { "server": "https://ntfy.sh", "click": "https://...ts.net", "topics": { "1": "...", "2": "..." } }
+const NTFY_FILE = path.join(DATA, 'ntfy.json');
+const readNtfy = () => fs.existsSync(NTFY_FILE) ? JSON.parse(fs.readFileSync(NTFY_FILE, 'utf8')) : null;
+function ntfyConfig(click) {
+  const cfg = readNtfy() ?? { server: 'https://ntfy.sh', topics: {} };
+  let changed = !fs.existsSync(NTFY_FILE);
+  if (!cfg.click && click) { cfg.click = click; changed = true; }
+  for (const p of people()) if (!cfg.topics[p.id]) {
+    cfg.topics[p.id] = `roomies-${crypto.randomBytes(12).toString('hex')}`;
+    changed = true;
+  }
+  if (changed) fs.writeFileSync(NTFY_FILE, JSON.stringify(cfg, null, 2) + '\n');
+  return cfg;
+}
+function ntfySend(cfg, topic, message) {
+  return fetch(`${cfg.server || 'https://ntfy.sh'}/${topic}`, {
+    method: 'POST',
+    headers: { Title: 'Roomies', ...(cfg.click && { Click: cfg.click }) },
+    body: message,
+  }).then(r => { if (!r.ok) throw new Error(`ntfy ${r.status}`); });
+}
+function notify(actor, summary) {
+  if (!actor) return;
+  try {
+    const cfg = readNtfy(), topic = cfg?.topics?.[otherOf(actor)];
+    if (topic) ntfySend(cfg, topic, `${pname(actor)} ${summary}`).catch(err => console.error('ntfy', err.message));
+  } catch (err) { console.error('ntfy', err.message); }
 }
 const logRow = (actor, action, verb, table, id) => {
   const r = row(table, id);
@@ -484,6 +518,18 @@ const routes = {
     return { events, more: events.length === 100, backup: { dir: BACKUP_DIR, last: last?.slice(8, 18) ?? null } };
   },
   'GET /api/backup': () => dump(),
+  // Notification setup for the phone asking: its own topic, created on first ask.
+  'GET /api/notify': ({ actor, query }) => {
+    if (!actor) throw Object.assign(new Error('Pick who you are first'), { code: 400 });
+    const cfg = ntfyConfig(query.get('click'));
+    return { server: cfg.server || 'https://ntfy.sh', topic: cfg.topics[actor] };
+  },
+  'POST /api/notify/test': async ({ actor }) => {
+    const cfg = readNtfy(), topic = cfg?.topics?.[actor];
+    if (!topic) throw Object.assign(new Error('Set up notifications first'), { code: 400 });
+    await ntfySend(cfg, topic, 'Notifications are working. You\'ll hear about new notes here.');
+    return { ok: true };
+  },
   'POST /api/restore': ({ body, actor }) => {
     const { table } = body, id = Number(body.id);
     if (!(table in SECTION) || !row(table, id)?.deleted_at) throw Object.assign(new Error("That's already back"), { code: 400 });
