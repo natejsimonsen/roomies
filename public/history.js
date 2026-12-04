@@ -1,8 +1,8 @@
 // History: the full log of changes from /api/history, newest first, with deletes
 // that can be undone and the weekly backup's status. Shares app.js's globals.
 
-const SECTIONS = { '': 'All', money: 'Money', list: 'List', notes: 'Notes', games: 'Games', home: 'Home' };
-const SECTION_ICON = { money: 'wallet', list: 'cart', notes: 'note', games: 'spade', home: 'home' };
+const SECTIONS = { '': 'All', money: 'Money', list: 'List', meals: 'Meals', notes: 'Notes', games: 'Games', home: 'Home' };
+const SECTION_ICON = { money: 'wallet', list: 'cart', meals: 'utensils', notes: 'note', games: 'spade', home: 'home' };
 let historySection = store.get('history-section') in SECTIONS ? store.get('history-section') : '';
 let historyEvents = [];
 let historyLoading = 0;

@@ -15,13 +15,23 @@ npm dependencies at runtime, and a single SQLite database.
   into its store aisle, and **Shop by aisle** shows the whole list in walking
   order: produce together, then bakery, meat, dairy, and so on. Tap an item
   there to move it; anything you've bought before keeps its aisle.
+  **Running low?** suggests things you buy on a rhythm (eggs every week,
+  coffee every two weeks) once it's been about that long since the last time.
+- **Meals.** Plan the next week's dinners and who's cooking, from the List
+  tab. Type the ingredients, pick a meal you've made before, or let the local
+  model suggest them; one tap puts whatever isn't already on the grocery list
+  there, sorted by aisle.
 - **Money.** Charge your roommate for something, split it in half, all of it,
   a custom amount, or item by item from a receipt. Mark charges paid one at a
   time or all at once. Rent and other bills can repeat weekly or monthly.
+  **Pay with Zelle** shows what you owe and your roommate's Zelle email or
+  phone to copy into your bank's app (Zelle has no link that opens a payment);
+  "I sent it" clears the charges and notifies them.
 - **Scan.** Take a photo of a receipt. A local model (via
   [Ollama](https://ollama.com)) reads it, groups the items, guesses which ones
   are shared staples, and checks things off the grocery list.
-- **Notes.** A board of sticky notes, with optional reminder dates.
+- **Notes.** A board of sticky notes. Give one a reminder date and both
+  phones get a notification at 9 AM that day.
 - **Home.** The address and Wi-Fi, one tap to copy, with a QR code guests can
   scan to join.
 - **Games.** Tap five times quickly anywhere to open it. Pick from a library
@@ -95,9 +105,10 @@ cd android
 
 ### Notifications
 
-When one of you adds a note, the other gets a notification through
-[ntfy](https://ntfy.sh), worded like the History screen ("Nate added the note
-…"). `NOTIFY` in `server.js` lists which changes send one.
+When one of you adds a note or pays by Zelle, the other gets a notification
+through [ntfy](https://ntfy.sh), worded like the History screen ("Nate added
+the note …"). `NOTIFY` in `server.js` lists which changes send one. Note
+reminders go to both phones at `REMIND_HOUR` (9 AM) on the day.
 
 To turn it on, open **Home → Notifications** on each phone. It links to the
 ntfy app, subscribes to that person's topic (one tap on Android; copy and paste

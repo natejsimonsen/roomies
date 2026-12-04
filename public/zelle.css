@@ -1,0 +1,18 @@
+/* Settle up by Zelle: a button on the balance hero, and a sheet with what to copy into the bank app. */
+
+.balance .zelle-pay { margin-top: var(--space-3); color: var(--hero-fg); background: oklch(1 0 0 / .18);
+  border: 1px solid oklch(1 0 0 / .3); box-shadow: var(--highlight); }
+.balance .zelle-pay:hover { background: oklch(1 0 0 / .26); }
+
+.zelle-amount { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-5) var(--space-4);
+  border-radius: var(--radius-card); background: var(--primary-soft); text-align: center; }
+.zelle-amount strong { font-family: var(--font-money); font-size: var(--text-display); font-weight: 700; letter-spacing: -0.04em;
+  line-height: 1.1; font-variant-numeric: tabular-nums; }
+.zelle-amount .btn { margin-top: var(--space-2); }
+
+.zelle-to { display: flex; align-items: center; gap: var(--space-3); }
+.zelle-to .grow { flex: 1; min-width: 0; }
+
+.zelle-steps { margin: 0; padding-left: var(--space-5); list-style: decimal; display: grid; gap: var(--space-2);
+  font-size: var(--text-sm); line-height: 1.45; color: var(--muted-foreground); }
+.zelle-steps strong { color: var(--foreground); }

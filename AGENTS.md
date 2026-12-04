@@ -11,8 +11,9 @@ app does.
 - `public/` is served as-is. No bundler, no framework, no npm runtime
   dependencies. Scripts are classic `<script>` tags that share one global
   scope, loaded in order: `app.js`, `game-library.js`, `games.js`,
-  `history.js`. The later files use helpers from `app.js` (`$`, `api`, `act`,
-  `who`, `toast`...) and `history.js` uses `dayStr`/`daysAgo` from `games.js`.
+  `history.js`, `meals.js`. The later files use helpers from `app.js` (`$`,
+  `api`, `act`, `who`, `toast`...) and `history.js` and `meals.js` use
+  `dayStr`/`daysAgo` from `games.js`.
 - `public/game-library.js` is plain data (`GAME_ICONS`, `GAME_LIBRARY`) read
   by both sides: the page loads it as a script, and `server.js` runs it in a
   `vm` context to give the model the icon names and hints. Keep it free of DOM
@@ -27,12 +28,18 @@ app does.
   batches guesses into one model call. `AISLES` in `server.js` is the list in
   store-walking order; the client gets the names as `S.aisles`. All model
   work runs one job at a time through `queueModel()`.
+- Restock suggestions (`restock()`) come from checked-off groceries,
+  cleared ones included: three separate trips make a rhythm. Meals
+  (`meals` table) keep their ingredients as JSON; `POST /api/meals/shop`
+  adds the ones not already on the list and sets `listed_at`, which an
+  ingredient edit clears. Note reminders (`sendReminders()`) go to both
+  phones once per `due_date` (`reminded_on`).
 - Screens are `<section id="tab-NAME" class="tab">` switched by `showTab()`.
-  Games and History aren't in the tab bar; `MODE_HOME` in `app.js` says where
+  Games, History, Shopping and Meals aren't in the tab bar; `MODE_HOME` in `app.js` says where
   their Done button goes back to.
 - Each feature has its own CSS file on top of `style.css` (tokens, shared
   components): `form.css`, `desktop.css`, `games.css`, `scorer.css` (the
-  full-screen scorer), `history.css`, `shop.css`.
+  full-screen scorer), `history.css`, `shop.css` (also restock), `meals.css`, `zelle.css`.
 - The app stops polling while any `<dialog>` is open, so a sheet never
   re-renders under someone's thumb. Anything a dialog needs to watch live
   fetches it itself (see `watchIcon()` in `games.js`).

@@ -143,6 +143,28 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('groceries') WHERE name = 'for_
 for (const col of ['aisle', 'aisle_by'])
   if (!db.prepare('SELECT 1 FROM pragma_table_info(\'groceries\') WHERE name = ?').get(col))
     db.exec(`ALTER TABLE groceries ADD COLUMN ${col} TEXT`);
+// Meal planning: what's for dinner on a day, who's cooking, and what it needs from the store.
+// Things you buy on a rhythm can be skipped for a while from the List ("Not now").
+db.exec(`
+  CREATE TABLE IF NOT EXISTS meals (
+    id INTEGER PRIMARY KEY,
+    date TEXT NOT NULL,
+    name TEXT NOT NULL,
+    ingredients TEXT NOT NULL DEFAULT '[]', -- JSON ["Tortillas", "Ground beef", ...]
+    cook INTEGER REFERENCES people(id),     -- NULL is both of you
+    listed_at TEXT,                          -- when its ingredients went on the grocery list
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS restock_skips (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    until TEXT NOT NULL
+  );
+`);
+// The day a note's reminder went out (so it goes out once), and where each person takes Zelle.
+for (const [t, col] of [['stickies', 'reminded_on'], ['people', 'zelle']])
+  if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = ?`).get(col))
+    db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} TEXT`);
 if (db.prepare('SELECT COUNT(*) n FROM people').get().n === 0) {
   const ins = db.prepare('INSERT INTO people (id, name) VALUES (?, ?)');
   ins.run(1, 'Nate');
@@ -153,7 +175,7 @@ if (db.prepare('SELECT COUNT(*) n FROM people').get().n === 0) {
 let version = Date.now();
 const bump = () => { version++; };
 
-const people = () => db.prepare('SELECT id, name FROM people ORDER BY id').all();
+const people = () => db.prepare('SELECT id, name, zelle FROM people ORDER BY id').all();
 
 function balances() {
   const ps = people();
@@ -236,6 +258,34 @@ function gameStats() {
   return out;
 }
 
+// Things you buy on a rhythm: bought on at least three separate trips, and it's been about as long as
+// usual since the last one. Cleared items still count (clearing the list doesn't un-buy anything).
+const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+function restock() {
+  const today = localDate();
+  const buys = Map.groupBy(db.prepare(`SELECT name, for_person, date(done_at, 'localtime') day FROM groceries
+    WHERE done = 1 AND done_at IS NOT NULL ORDER BY done_at`).all(), b => b.name.trim().toLowerCase());
+  const open = new Set(db.prepare('SELECT name FROM groceries WHERE done = 0 AND deleted_at IS NULL').all().map(g => g.name.trim().toLowerCase()));
+  const skipped = new Set(db.prepare('SELECT name FROM restock_skips WHERE until > ?').all(today).map(s => s.name.toLowerCase()));
+  const out = [];
+  for (const [key, bs] of buys) {
+    if (open.has(key) || skipped.has(key)) continue;
+    // One trip per few days: checking off "milk" twice in one shop isn't a rhythm.
+    const trips = [];
+    for (const b of bs) if (!trips.length || dayDiff(trips.at(-1), b.day) > 2) trips.push(b.day);
+    if (trips.length < 3) continue;
+    const gaps = trips.slice(1).map((d, i) => dayDiff(trips[i], d)).sort((a, b) => a - b);
+    const every = gaps[Math.floor(gaps.length / 2)];
+    const since = dayDiff(trips.at(-1), today);
+    // Not due yet, or so long ago you've probably stopped buying it.
+    if (since < every * 0.9 || since > every * 3 + 7) continue;
+    const last = bs.at(-1);
+    out.push({ name: last.name, for_person: last.for_person, every, since });
+  }
+  return out.sort((a, b) => b.since / b.every - a.since / a.every).slice(0, 6);
+}
+const restockEvery = name => restock().find(r => r.name.toLowerCase() === String(name).trim().toLowerCase())?.every;
+
 function state() {
   materializeRecurring();
   return {
@@ -257,6 +307,14 @@ function state() {
     plays: db.prepare("SELECT * FROM plays WHERE deleted_at IS NULL AND date >= date('now', 'localtime', '-366 days') ORDER BY date DESC, id DESC").all()
       .map(p => ({ ...p, rounds: p.rounds ? JSON.parse(p.rounds) : null })),
     aisles: AISLES.map(([name]) => name),
+    restock: restock(),
+    // The last month and everything planned ahead.
+    meals: db.prepare("SELECT * FROM meals WHERE deleted_at IS NULL AND date >= date('now', 'localtime', '-30 days') ORDER BY date, id").all()
+      .map(m => ({ ...m, ingredients: JSON.parse(m.ingredients) })),
+    // Every meal you've planned before, latest ingredients first, to plan it again in one tap.
+    meal_book: db.prepare(`SELECT name, ingredients FROM meals WHERE deleted_at IS NULL AND id IN
+        (SELECT MAX(id) FROM meals WHERE deleted_at IS NULL GROUP BY name COLLATE NOCASE) ORDER BY id DESC LIMIT 200`).all()
+      .map(m => ({ ...m, ingredients: JSON.parse(m.ingredients) })),
     model: VISION_MODEL,
   };
 }
@@ -415,6 +473,26 @@ async function pickAisles() {
   if (changed) bump();
 }
 
+// ---------- meals: a shopping list for a dish, from the local model ----------
+// Through the same queue as everything else, but the caller waits for the answer.
+const askModel = fn => new Promise((resolve, reject) => queueModel('meal', () => fn().then(resolve, reject)));
+async function suggestIngredients(name) {
+  const t = Date.now();
+  const reply = await ollama({
+    content: `Two roommates are making "${name}" for dinner. List what they'd buy at the grocery store for it, as short shopping-list names `
+      + '("Ground beef", "Tortillas", "Shredded cheese"). Add a quantity only where it matters ("2 avocados"). '
+      + 'Leave out water, salt, black pepper and cooking oil. Usually 4 to 12 items.',
+  }, { format: { type: 'object', properties: { ingredients: { type: 'array', items: { type: 'string' } } }, required: ['ingredients'] } });
+  const out = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? '{}');
+  console.log(`ingredients for ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`);
+  return ingredientList(out.ingredients);
+}
+// Trimmed, no blanks, no repeats, and a sane length.
+function ingredientList(v) {
+  const seen = new Set();
+  return (Array.isArray(v) ? v : String(v ?? '').split('\n')).map(s => String(s).trim()).filter(s => s && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase())).slice(0, 40);
+}
+
 // Two passes: the model reads digits far more accurately when it only has to
 // transcribe, and extracts fields more reliably from text than from pixels.
 async function scanReceipt(b64) {
@@ -533,12 +611,21 @@ const cents = v => Math.round(Number(v) * 100);
 
 // ---------- history: every change is logged, nothing is ever really deleted ----------
 const fmt$ = c => '$' + (c / 100).toFixed(2);
+const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+// A meal from a form: a name, a real day, a cook who's one of you (or null for both), and its shopping list.
+function mealFields(body) {
+  const name = String(body.name ?? '').trim();
+  if (!name) throw Object.assign(new Error("Say what's cooking"), { code: 400 });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(body.date ?? '')) throw Object.assign(new Error('Pick a day'), { code: 400 });
+  const cook = people().some(p => p.id === Number(body.cook)) ? Number(body.cook) : null;
+  return { name, date: body.date, cook, ingredients: ingredientList(body.ingredients) };
+}
 const pname = id => people().find(p => p.id === Number(id))?.name ?? 'someone';
 const otherOf = id => people().find(p => p.id !== Number(id))?.id;
 const row = (table, id) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
 // Soft-deletable tables and the section of the app each belongs to.
-const SECTION = { expenses: 'money', recurring: 'money', groceries: 'list', stickies: 'notes', games: 'games', plays: 'games' };
-const NOUN = { expenses: 'charge', recurring: 'recurring charge', groceries: 'list item', stickies: 'note', games: 'game', plays: 'game result' };
+const SECTION = { expenses: 'money', recurring: 'money', groceries: 'list', stickies: 'notes', games: 'games', plays: 'games', meals: 'meals' };
+const NOUN = { expenses: 'charge', recurring: 'recurring charge', groceries: 'list item', stickies: 'note', games: 'game', plays: 'game result', meals: 'meal' };
 const DESCRIBE = {
   expenses: e => { const sh = JSON.parse(e.shares), d = otherOf(e.paid_by);
     return `"${e.description}": ${pname(e.paid_by)} paid ${fmt$(e.amount_cents)}, ${pname(d)} owes ${fmt$(sh[d] ?? 0)}`; },
@@ -547,6 +634,7 @@ const DESCRIBE = {
   stickies: n => `"${n.body.length > 80 ? n.body.slice(0, 80) + '…' : n.body}"`,
   games: g => `"${g.name}"`,
   plays: p => `${row('games', p.game_id)?.name ?? 'a game'}, ${p.winner ? `${pname(p.winner)} won` : 'a tie'} (${p.date})`,
+  meals: m => `"${m.name}" for ${new Date(m.date + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`,
 };
 const insEvent = db.prepare(`INSERT INTO events (person, section, action, summary, ref_table, ref_id, data, at)
   VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`);
@@ -573,10 +661,10 @@ function ntfyConfig(click) {
   if (changed) fs.writeFileSync(NTFY_FILE, JSON.stringify(cfg, null, 2) + '\n');
   return cfg;
 }
-function ntfySend(cfg, topic, message) {
+function ntfySend(cfg, topic, message, title = 'Roomies') {
   return fetch(`${cfg.server || 'https://ntfy.sh'}/${topic}`, {
     method: 'POST',
-    headers: { Title: 'Roomies', ...(cfg.click && { Click: cfg.click }) },
+    headers: { Title: title, ...(cfg.click && { Click: cfg.click }) },
     body: message,
   }).then(r => { if (!r.ok) throw new Error(`ntfy ${r.status}`); });
 }
@@ -587,6 +675,28 @@ function notify(actor, summary) {
     if (topic) ntfySend(cfg, topic, `${pname(actor)} ${summary}`).catch(err => console.error('ntfy', err.message));
   } catch (err) { console.error('ntfy', err.message); }
 }
+// Notes with a "remind us on" day ping both phones at REMIND_HOUR that day, or as soon as the server
+// is up after that. A note saved after that hour for the same day doesn't ping: you're looking at it.
+const REMIND_HOUR = 9;
+function sendReminders() {
+  const now = new Date(), today = localDate(now);
+  if (now.getHours() < REMIND_HOUR) return;
+  const cfg = readNtfy();
+  if (!cfg) return;
+  const at = new Date(now); at.setHours(REMIND_HOUR, 0, 0, 0);
+  const cutoff = at.toISOString().slice(0, 19).replace('T', ' '); // UTC, like updated_at
+  const due = db.prepare(`SELECT * FROM stickies WHERE deleted_at IS NULL AND due_date = ? AND reminded_on IS NOT ?
+    AND updated_at < ?`).all(today, today, cutoff);
+  for (const n of due) {
+    db.prepare('UPDATE stickies SET reminded_on = ? WHERE id = ?').run(today, n.id);
+    for (const p of people()) {
+      const topic = cfg.topics?.[p.id];
+      if (topic) ntfySend(cfg, topic, n.body, 'Reminder').catch(err => console.error('ntfy', err.message));
+    }
+    console.log(`reminded about note ${n.id}`);
+  }
+}
+
 const logRow = (actor, action, verb, table, id) => {
   const r = row(table, id);
   log(actor, SECTION[table], action, `${verb} the ${NOUN[table]} ${DESCRIBE[table](r)}`, { table, id, data: r });
@@ -614,8 +724,8 @@ if (!db.prepare('SELECT COUNT(*) n FROM events').get().n) {
 // Everything, deleted rows included. The weekly snapshot writes this next to the .db copy.
 function dump() {
   const out = { exported_at: new Date().toISOString() };
-  for (const t of ['people', 'expenses', 'recurring', 'groceries', 'stickies', 'house', 'notes', 'games', 'plays', 'events'])
-    out[t] = db.prepare(`SELECT * FROM ${t} ORDER BY id`).all();
+  for (const t of ['people', 'expenses', 'recurring', 'groceries', 'stickies', 'house', 'notes', 'games', 'plays', 'meals', 'restock_skips', 'events'])
+    out[t] = db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all();
   return out;
 }
 
@@ -644,6 +754,8 @@ function backup({ force = false } = {}) {
 }
 backup();
 setInterval(backup, 6 * 60 * 60 * 1000);
+sendReminders();
+setInterval(sendReminders, 5 * 60 * 1000);
 
 // Games without the model's icon yet (added before icons, or while Ollama was down) get a stand-in now
 // and the model's pick shortly after.
@@ -700,7 +812,16 @@ const routes = {
 
   'PUT /api/people': ({ body, actor }) => {
     const upd = db.prepare('UPDATE people SET name = ? WHERE id = ?');
+    const setZelle = db.prepare('UPDATE people SET zelle = ? WHERE id = ?');
     for (const p of body.people) {
+      // Where they take Zelle: an email or phone number, as their bank has it.
+      if ('zelle' in p) {
+        const before = people().find(x => x.id === Number(p.id))?.zelle ?? null, z = String(p.zelle ?? '').trim() || null;
+        if (z !== before) {
+          setZelle.run(z, p.id);
+          log(actor, 'money', 'edit', z ? `set ${pname(p.id)}'s Zelle to ${z}` : `removed ${pname(p.id)}'s Zelle`, { data: { id: p.id, from: before, to: z } });
+        }
+      }
       const was = pname(p.id), now = p.name?.trim();
       if (!now || now === was) continue;
       upd.run(now, p.id);
@@ -745,10 +866,17 @@ const routes = {
     bump();
   },
   // Reconcile: everything outstanding is now paid.
-  'POST /api/expenses/settle-all': ({ actor }) => {
+  // via: 'zelle' when the person who owes just sent it; the other phone hears about it.
+  'POST /api/expenses/settle-all': ({ body, actor }) => {
     const open = db.prepare('SELECT id, description FROM expenses WHERE paid_at IS NULL AND deleted_at IS NULL').all();
+    const owed = -(balances()[actor] ?? 0);
     db.prepare("UPDATE expenses SET paid_at = datetime('now') WHERE paid_at IS NULL AND deleted_at IS NULL").run();
-    if (open.length) log(actor, 'money', 'paid', `marked all ${open.length} unpaid charge${open.length === 1 ? '' : 's'} paid`, { data: open });
+    const n = `${open.length} charge${open.length === 1 ? '' : 's'}`;
+    if (body.via === 'zelle' && owed > 0) {
+      const summary = `paid ${pname(otherOf(actor))} ${fmt$(owed)} by Zelle, clearing ${n}`;
+      log(actor, 'money', 'paid', summary, { data: open });
+      notify(actor, summary);
+    } else if (open.length) log(actor, 'money', 'paid', `marked all ${open.length} unpaid charge${open.length === 1 ? '' : 's'} paid`, { data: open });
     bump();
   },
   'DELETE /api/expenses/:id': ({ id, actor }) => { softDelete(actor, 'expenses', id); bump(); },
@@ -781,6 +909,59 @@ const routes = {
     log(actor, 'list', body.done ? 'done' : 'undone', `${body.done ? 'checked off' : 'unchecked'} "${g.name}"`, { table: 'groceries', id });
     bump();
   },
+  // Not now: a restock suggestion stays hidden for half its usual gap.
+  'POST /api/restock/skip': ({ body, actor }) => {
+    const name = String(body.name ?? '').trim();
+    if (!name) throw Object.assign(new Error('Which item?'), { code: 400 });
+    const d = new Date(); d.setDate(d.getDate() + Math.max(2, Math.round((restockEvery(name) || 7) / 2)));
+    db.prepare('INSERT OR REPLACE INTO restock_skips (name, until) VALUES (?, ?)').run(name, localDate(d));
+    log(actor, 'list', 'edit', `skipped the suggestion to restock "${name}" until ${fmtDay(localDate(d))}`);
+    bump();
+  },
+
+  'POST /api/meals': ({ body, actor }) => {
+    const m = mealFields(body);
+    const { lastInsertRowid } = db.prepare('INSERT INTO meals (date, name, ingredients, cook) VALUES (?, ?, ?, ?)')
+      .run(m.date, m.name, JSON.stringify(m.ingredients), m.cook);
+    logRow(actor, 'add', 'planned', 'meals', Number(lastInsertRowid));
+    bump();
+    return { ...state(), added: Number(lastInsertRowid) };
+  },
+  'PATCH /api/meals/:id': ({ id, body, actor }) => {
+    const before = row('meals', id);
+    if (!before || before.deleted_at) throw Object.assign(new Error('No such meal'), { code: 400 });
+    const m = mealFields(body);
+    const ing = JSON.stringify(m.ingredients);
+    // New ingredients haven't been to the store yet.
+    db.prepare('UPDATE meals SET date = ?, name = ?, ingredients = ?, cook = ?, listed_at = CASE WHEN ? THEN listed_at END WHERE id = ?')
+      .run(m.date, m.name, ing, m.cook, ing === before.ingredients ? 1 : 0, id);
+    log(actor, 'meals', 'edit', `edited the meal ${DESCRIBE.meals(row('meals', id))}`, { table: 'meals', id, data: { before } });
+    bump();
+  },
+  'DELETE /api/meals/:id': ({ id, actor }) => { softDelete(actor, 'meals', id); bump(); },
+  // Put what these meals need on the grocery list, minus anything already on it.
+  'POST /api/meals/shop': ({ body, actor }) => {
+    const meals = (body.ids || []).map(id => row('meals', Number(id))).filter(m => m && !m.deleted_at);
+    const onList = new Set(db.prepare('SELECT name FROM groceries WHERE done = 0 AND deleted_at IS NULL').all().map(g => g.name.trim().toLowerCase()));
+    const ins = db.prepare('INSERT INTO groceries (name, added_by, for_person) VALUES (?, ?, NULL)');
+    const ids = [];
+    for (const m of meals) {
+      const names = JSON.parse(m.ingredients).filter(n => !onList.has(n.toLowerCase()));
+      names.forEach(n => { onList.add(n.toLowerCase()); ids.push(Number(ins.run(n, actor).lastInsertRowid)); });
+      db.prepare("UPDATE meals SET listed_at = datetime('now') WHERE id = ?").run(m.id);
+      if (names.length) log(actor, 'list', 'add', `added ${names.length} thing${names.length === 1 ? '' : 's'} for ${DESCRIBE.meals(m)}: ${names.join(', ')}`,
+        { table: 'meals', id: m.id, data: ids.slice(-names.length) });
+    }
+    queueAisles(ids.filter(placeAisle));
+    bump();
+    return { ...state(), added: ids.length };
+  },
+  'POST /api/meals/ingredients': async ({ body }) => {
+    const name = String(body.name ?? '').trim();
+    if (!name) throw Object.assign(new Error('Name the meal first'), { code: 400 });
+    return { ingredients: await askModel(() => suggestIngredients(name)) };
+  },
+
   'POST /api/stickies': ({ body, actor }) => {
     const text = String(body.body ?? '').trim();
     if (!text) throw Object.assign(new Error('Write something on the note first'), { code: 400 });

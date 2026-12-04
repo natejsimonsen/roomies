@@ -34,6 +34,8 @@
 <link rel="stylesheet" href="/notify.css">
 <link rel="stylesheet" href="/rules.css">
 <link rel="stylesheet" href="/shop.css">
+<link rel="stylesheet" href="/meals.css">
+<link rel="stylesheet" href="/zelle.css">
 <link rel="stylesheet" href="/desktop.css">
 </head>
 <body>
@@ -77,6 +79,8 @@
     <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0l1.58 6.13a2 2 0 0 0 1.44 1.44l6.13 1.58a.5.5 0 0 1 0 .96l-6.13 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
     <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></symbol>
+    <symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol>
   </defs>
 </svg>
 
@@ -99,7 +103,15 @@
       </div>
       <div id="for-picker" class="pills" role="radiogroup" aria-label="Who it's for"></div>
     </form>
-    <button id="start-shop" class="btn shop-start" data-variant="outline" hidden><svg class="i"><use href="#i-cart"/></svg>Shop by aisle</button>
+    <div class="list-actions">
+      <button id="start-shop" class="btn" data-variant="outline" hidden><svg class="i"><use href="#i-cart"/></svg>Shop by aisle</button>
+      <button id="open-meals" class="btn" data-variant="outline"><svg class="i"><use href="#i-utensils"/></svg><span id="open-meals-label">Meals</span></button>
+    </div>
+    <!-- Restock: things you buy on a rhythm that are about due again. -->
+    <div id="restock" class="group" hidden>
+      <div class="group-head"><h2>Running low?</h2><span class="count">from what you usually buy</span></div>
+      <div id="restock-list" class="list"></div>
+    </div>
     <div id="grocery-groups"></div>
     <div id="grocery-empty" class="empty-state" hidden>
       <svg class="i lg"><use href="#i-cart"/></svg>
@@ -184,6 +196,19 @@
       <svg class="i lg"><use href="#i-check-all"/></svg>
       <h2>All done</h2>
       <p>Everything on the list is in the cart.</p>
+    </div>
+  </section>
+
+  <!-- Meals: the week's dinners and what they need from the store. Reached from the List tab. -->
+  <section id="tab-meals" class="tab">
+    <button id="meals-shop" class="btn meals-shop" hidden><svg class="i"><use href="#i-cart"/></svg><span id="meals-shop-label"></span></button>
+    <div class="group">
+      <div class="group-head"><h2>Next 7 days</h2><button id="meal-new" class="btn" data-variant="ghost" data-size="sm">Plan a meal</button></div>
+      <div id="meals-week" class="list"></div>
+    </div>
+    <div id="meals-later-group" class="group" hidden>
+      <div class="group-head"><h2>Later</h2></div>
+      <div id="meals-later" class="list"></div>
     </div>
   </section>
 
@@ -302,7 +327,8 @@
     <section>
       <textarea id="s-body" name="body" class="sticky-paper" rows="6" placeholder="Leave a note or a reminder…" aria-label="Note"></textarea>
       <div class="field"><span class="label" id="s-color-label">Color</span><div id="s-colors" class="swatches" role="radiogroup" aria-labelledby="s-color-label"></div></div>
-      <div class="field"><label class="label" for="s-due">Remind us on <span class="muted">(optional)</span></label><input id="s-due" name="due_date" type="date" class="input"></div>
+      <div class="field"><label class="label" for="s-due">Remind us on <span class="muted">(optional)</span></label><input id="s-due" name="due_date" type="date" class="input">
+        <p class="muted small hint">Both phones get a notification at 9 AM that day.</p></div>
       <p id="sticky-error" class="error"></p>
     </section>
     <footer>
@@ -336,6 +362,44 @@
     <header><h2 id="notify-title">Notifications</h2><p id="notify-sub"></p></header>
     <section id="notify-body"></section>
     <footer><button value="close" class="btn" data-variant="outline">Done</button></footer>
+  </form>
+</dialog>
+
+<!-- One planned meal. Picking a name you've cooked before brings its ingredients back. -->
+<dialog id="meal-dialog" class="dialog" aria-labelledby="meal-title">
+  <form id="meal-form" method="dialog">
+    <header><h2 id="meal-title">Plan a meal</h2></header>
+    <section>
+      <div class="field"><label class="label" for="m-name">What's cooking</label>
+        <input id="m-name" name="name" class="input" list="meal-book" autocomplete="off" placeholder="Tacos, stir fry, pasta night…" required>
+        <datalist id="meal-book"></datalist></div>
+      <div class="field"><label class="label" for="m-date">Day</label><input id="m-date" name="date" type="date" class="input" required></div>
+      <div class="field"><span class="label" id="m-cook-label">Who's cooking</span><div id="m-cook" class="pills" role="radiogroup" aria-labelledby="m-cook-label"></div></div>
+      <div class="field">
+        <div class="meal-ing-head"><label class="label" for="m-ing">Ingredients</label>
+          <button type="button" id="m-suggest" class="btn" data-variant="ghost" data-size="sm"><svg class="i"><use href="#i-sparkles"/></svg>Suggest</button></div>
+        <textarea id="m-ing" name="ingredients" class="textarea" rows="6" placeholder="One per line"></textarea></div>
+      <label class="check-line" id="m-shop-line"><input type="checkbox" name="shop" class="input"><span><strong>Put them on the grocery list</strong>
+        <span class="muted small" id="m-shop-sub">Shared, sorted by aisle. Anything already on it is skipped.</span></span></label>
+      <p id="meal-error" class="error" role="alert"></p>
+    </section>
+    <footer>
+      <button value="delete" id="meal-delete" class="btn danger-ghost" data-variant="ghost">Delete</button>
+      <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
+      <button value="save" id="meal-save" class="btn">Save</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Settling up by Zelle. Zelle only lives in bank apps, so: copy, send there, come back. -->
+<dialog id="zelle-dialog" class="dialog" aria-labelledby="zelle-title">
+  <form method="dialog">
+    <header><h2 id="zelle-title"></h2><p>Zelle is in your bank's app. Copy these over, send it there, then come back here.</p></header>
+    <section id="zelle-body"></section>
+    <footer>
+      <button value="cancel" class="btn" data-variant="outline">Not yet</button>
+      <button value="sent" id="zelle-sent" class="btn"><svg class="i"><use href="#i-check"/></svg>I sent it</button>
+    </footer>
   </form>
 </dialog>
 
@@ -433,6 +497,7 @@
 <script src="/game-library.js"></script>
 <script src="/games.js"></script>
 <script src="/history.js"></script>
+<script src="/meals.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
 </body>
 </html>

@@ -7,7 +7,7 @@
 let taps = [];
 document.addEventListener('pointerdown', e => {
   if (e.button > 0 || document.body.classList.contains('mode-screen')) return;
-  if (e.target.closest('dialog, input, textarea, select, label')) { taps = []; return; }
+  if (e.target.closest('dialog, input, textarea, select, label, #restock-list')) { taps = []; return; }
   const now = e.timeStamp;
   taps = [...taps.filter(t => now - t < 1500), now];
   if (taps.length < 5) return;

@@ -1,0 +1,28 @@
+/* Meals: one list card for the next 7 days. Each row is a button with a date tile,
+   tinted by whoever's cooking (--who from data-person); today's tile is the accent. */
+
+.meals-shop { width: 100%; margin: var(--space-1) 0 var(--space-6); }
+.meals-shop[hidden] { display: none; }
+
+.meal-row { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  --row-inset: calc(var(--space-4) + 44px + var(--space-3)); transition: background .15s; }
+.meal-row:active { background: var(--accent); }
+.meal-row .grow, .meal-row .name, .meal-row .sub { display: block; }
+.meal-row > .i { color: var(--muted-foreground); margin-right: var(--space-3); }
+.meal-empty .name { color: var(--muted-foreground); font-weight: 400; }
+
+.meal-day { flex: none; width: 44px; height: 44px; border-radius: var(--radius); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; line-height: 1.05; font-variant-numeric: tabular-nums;
+  background: var(--who-soft, var(--muted)); color: var(--who, var(--foreground)); }
+.meal-day small { font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; opacity: .85; }
+.meal-day b { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 700; }
+.meal-day.today { box-shadow: inset 0 0 0 2px var(--primary); }
+.meal-empty .meal-day { background: transparent; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.meal-empty .meal-day.today { box-shadow: inset 0 0 0 2px var(--primary); color: var(--foreground); }
+
+/* Meal sheet: the Suggest button sits on the Ingredients label line. */
+.meal-ing-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.meal-ing-head .btn { margin-block: -8px; margin-right: calc(-1 * var(--space-3)); padding-inline: var(--space-3);
+  font-size: var(--text-sm); color: var(--primary); box-shadow: none; }
+.dark .meal-ing-head .btn { color: var(--primary-strong); }
+#m-ing { line-height: 1.5; }

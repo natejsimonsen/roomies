@@ -56,7 +56,7 @@ function ago(sqlTime) {
 }
 
 // ---------- rendering ----------
-const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games', history: 'History', shop: 'Shopping' };
+const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games', history: 'History', shop: 'Shopping', meals: 'Meals' };
 
 function render() {
   $('#who .avatar-btn').textContent = me ? name(me)[0].toUpperCase() : '?';
@@ -68,6 +68,7 @@ function render() {
   renderNotes();
   renderHouse();
   renderGames();
+  renderMeals();
   if ($('#tab-history').classList.contains('active')) loadHistory(true);
 }
 
@@ -101,9 +102,21 @@ function renderGroceries() {
         <button id="clear-done" class="btn" data-variant="ghost" data-size="sm">Clear</button></div>
       <div class="list">${done.map(row).join('')}</div>
     </div>` : '');
-  $('#grocery-empty').hidden = S.groceries.length > 0;
+  $('#grocery-empty').hidden = S.groceries.length > 0 || S.restock.length > 0;
   lastAdded = null;
+
+  // Things you usually buy that are about due again (the server works out the rhythm).
+  $('#restock').hidden = !S.restock.length;
+  $('#restock-list').innerHTML = S.restock.map(r => `
+    <div class="row restock-row" data-name="${esc(r.name)}"${r.for_person ? ` data-person="${pnum(r.for_person)}"` : ''}>
+      <span class="ico">${icon('repeat')}</span>
+      <div class="grow"><div class="name">${esc(r.name)}</div>
+        <div class="sub">${r.for_person ? `For ${esc(who(r.for_person))} · ` : ''}Every ${everyDays(r.every)} · last ${r.since} days ago</div></div>
+      <button class="btn x restock-skip" data-variant="ghost" data-size="icon-sm" aria-label="Not now: ${esc(r.name)}" title="Not now">${icon('x')}</button>
+      <button class="btn restock-add" data-variant="outline" data-size="icon-sm" aria-label="Add ${esc(r.name)} to the list" title="Add to the list">${icon('plus')}</button>
+    </div>`).join('');
 }
+const everyDays = n => n === 1 ? 'day' : n === 7 ? 'week' : n % 7 === 0 && n < 35 ? `${n / 7} weeks` : `${n} days`;
 
 // Store walking order; the server picks each item's aisle (a quick guess, then the local model).
 const aisleRank = g => { const i = S.aisles.indexOf(g.aisle); return i < 0 ? S.aisles.length : i; };
@@ -168,7 +181,8 @@ function renderMoney() {
     ? `<div class="label-sm">You and ${esc(o.name)} are</div><div class="big">All square</div>`
     : `<div class="label-sm">${esc(mine > 0 ? `${does(o.id, 'owe')} you` : `${does(me, 'owe')} ${o.name}`)}</div>
        <div class="big ${mine > 0 ? 'owed' : 'owe'}">${money(Math.abs(mine))}</div>
-       <div class="label-sm">${unpaid.length} unpaid charge${unpaid.length === 1 ? '' : 's'}</div>`;
+       <div class="label-sm">${unpaid.length} unpaid charge${unpaid.length === 1 ? '' : 's'}</div>
+       ${mine < 0 ? `<button type="button" id="zelle-pay" class="btn zelle-pay">${icon('send')}Pay with Zelle</button>` : ''}`;
   $('#new-expense-label').textContent = `Charge ${o.name}`;
   $('#settle').disabled = !unpaid.length;
 
@@ -290,7 +304,7 @@ async function openNotify() {
   if (!me) return openWho();
   const d = $('#notify-dialog');
   const other = S.people.find(p => !isMe(p.id));
-  $('#notify-sub').textContent = `When ${who(other?.id)} adds a note, you'll get a notification on this phone.`;
+  $('#notify-sub').textContent = `This phone hears when ${who(other?.id)} adds a note or pays you by Zelle, and at 9 AM on the day a note's reminder is due.`;
   $('#notify-body').innerHTML = `<p class="muted small">Loading…</p>`;
   d.showModal();
   let n;
@@ -412,7 +426,7 @@ $('#theme-toggle').onclick = () => {
 renderThemeToggle();
 
 // ---------- tabs ----------
-const MODE_HOME = { games: 'list', history: 'home', shop: 'list' };
+const MODE_HOME = { games: 'list', history: 'home', shop: 'list', meals: 'list' };
 function showTab(tab) {
   $$('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
@@ -456,6 +470,18 @@ $('#grocery-groups').onclick = async e => {
     toast(`Removed ${g.name}`, () => act('POST', '/api/restore', { table: 'groceries', id: g.id }));
   } else if (e.target.matches('input[type=checkbox]')) {
     await act('PATCH', `/api/groceries/${g.id}`, { done: e.target.checked });
+  }
+};
+
+$('#restock-list').onclick = async e => {
+  const row = e.target.closest('.restock-row'); if (!row) return;
+  const r = S.restock.find(x => x.name === row.dataset.name);
+  if (e.target.closest('.restock-add')) {
+    await act('POST', '/api/groceries', { name: r.name, added_by: me, for_person: r.for_person });
+    toast(`Added ${r.name}`);
+  } else if (e.target.closest('.restock-skip')) {
+    await act('POST', '/api/restock/skip', { name: r.name });
+    toast(`Hid ${r.name} for now`);
   }
 };
 
@@ -700,6 +726,51 @@ $('#settle').onclick = async () => {
   toast('All square');
 };
 
+// ---------- settle up by Zelle ----------
+// Zelle has no link that opens a payment, so this hands over the two things to copy and
+// marks everything paid once you say you've sent it.
+$('#balance').addEventListener('click', e => { if (e.target.closest('#zelle-pay')) openZelle(); });
+function openZelle() {
+  const o = other(), owe = -(S.balances[me] ?? 0);
+  const n = S.expenses.filter(e => !e.paid_at && charge(e).owed).length;
+  const d = $('#zelle-dialog');
+  $('#zelle-title').textContent = `Pay ${o.name} with Zelle`;
+  const draw = () => {
+    const to = person(o.id).zelle;
+    $('#zelle-body').innerHTML = `
+      <div class="zelle-amount"><span class="house-label">Amount</span><strong>${money(owe)}</strong>
+        <button type="button" class="btn" data-variant="outline" data-size="sm" data-zelle-copy="amount">${icon('copy')}Copy amount</button></div>
+      ${to ? `<div class="zelle-to"><div class="grow"><div class="house-label">${esc(o.name)}'s Zelle</div><div class="house-value">${esc(to)}</div></div>
+          <button type="button" class="btn copy" data-variant="outline" data-size="icon" data-zelle-copy="to" aria-label="Copy ${esc(o.name)}'s Zelle" title="Copy">${icon('copy')}</button></div>`
+        : `<div class="field"><label class="label" for="z-to">${esc(o.name)}'s Zelle email or phone</label>
+          <div class="add-row"><input id="z-to" class="input" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Email or phone number">
+            <button type="button" class="btn" data-zelle-save>Save</button></div>
+          <p class="muted small hint">Saved for next time. Change it any time under Names &amp; Zelle.</p></div>`}
+      <ol class="zelle-steps">
+        <li>Open your bank's app and go to Zelle.</li>
+        <li>Send ${money(owe)} to ${esc(to || o.name)}.</li>
+        <li>Come back and tap <strong>I sent it</strong>. That marks ${n} charge${n === 1 ? '' : 's'} paid and lets ${esc(o.name)} know.</li>
+      </ol>`;
+  };
+  $('#zelle-body').onclick = async e => {
+    const c = e.target.closest('[data-zelle-copy]');
+    if (c) return c.dataset.zelleCopy === 'to' ? copyText(person(o.id).zelle, 'Zelle') : copyText((owe / 100).toFixed(2), 'Amount');
+    if (!e.target.closest('[data-zelle-save]')) return;
+    const v = $('#z-to').value.trim();
+    if (!v) return $('#z-to').focus();
+    await act('PUT', '/api/people', { people: [{ id: o.id, zelle: v }] });
+    draw();
+  };
+  draw();
+  d.onclose = async () => {
+    if (d.returnValue !== 'sent') return;
+    await act('POST', '/api/expenses/settle-all', { via: 'zelle' });
+    toast(`Sent. You and ${o.name} are all square`);
+  };
+  d.returnValue = '';
+  d.showModal();
+}
+
 async function setPaid(x, paid) {
   await act('PATCH', `/api/expenses/${x.id}`, { paid });
   toast(paid ? `${x.description} marked paid` : `${x.description} is unpaid again`, () => act('PATCH', `/api/expenses/${x.id}`, { paid: !paid }));
@@ -821,10 +892,11 @@ function openWho() {
   } else {
     $('#who-body').innerHTML = `<div class="who-list">${S.people.map(p => `<button value="${p.id}" class="btn" ${p.id === me ? 'aria-current="true"' : `data-variant="outline"`}>
         <span class="avatar-btn" data-person="${pnum(p.id)}" aria-hidden="true">${esc(p.name[0].toUpperCase())}</span>${esc(p.name)}${p.id === me ? '<span class="who-current">This phone</span>' : ''}</button>`).join('')}</div>
-      <details class="items rename"><summary>${icon('pencil')}Change names</summary>
+      <details class="items rename"><summary>${icon('pencil')}Names &amp; Zelle</summary>
         <div class="rename-body">
-          ${S.people.map((p, i) => `<div class="field"><label class="label" for="rn-${p.id}">Person ${i + 1}</label><input id="rn-${p.id}" class="input" data-pid="${p.id}" value="${esc(p.name)}" autocomplete="off"></div>`).join('')}
-          <button value="rename" class="btn" data-variant="outline">Save names</button></div></details>`;
+          ${S.people.map((p, i) => `<div class="field"><label class="label" for="rn-${p.id}">Person ${i + 1}</label><input id="rn-${p.id}" class="input" data-pid="${p.id}" value="${esc(p.name)}" autocomplete="off"></div>
+            <div class="field"><label class="label" for="zl-${p.id}">${esc(p.name)}'s Zelle <span class="muted">(email or phone)</span></label><input id="zl-${p.id}" class="input" data-zelle="${p.id}" value="${esc(p.zelle)}" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`).join('')}
+          <button value="rename" class="btn" data-variant="outline">Save</button></div></details>`;
     $('#who-footer').innerHTML = me ? `<button value="close" class="btn" data-variant="outline">Close</button>` : '';
   }
   d.onclose = async () => {
@@ -835,8 +907,8 @@ function openWho() {
       await act('PUT', '/api/people', { people: [{ id: S.people[0].id, name: a }, { id: S.people[1].id, name: b }] });
       me = S.people[0].id; store.set('me', me); render();
     } else if (v === 'rename') {
-      await act('PUT', '/api/people', { people: $$('[data-pid]').map(i => ({ id: Number(i.dataset.pid), name: i.value })) });
-      toast('Names updated');
+      await act('PUT', '/api/people', { people: $$('[data-pid]').map(i => ({ id: Number(i.dataset.pid), name: i.value, zelle: $(`[data-zelle="${i.dataset.pid}"]`).value })) });
+      toast('Saved');
     } else if (Number(v)) {
       me = Number(v); store.set('me', me); render();
     } else if (!me) openWho();

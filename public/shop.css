@@ -1,6 +1,14 @@
 /* Shopping: the list by aisle. */
-.shop-start { width: 100%; margin: calc(-1 * var(--space-2)) 0 var(--space-6); }
-.shop-start[hidden] { display: none; }
+/* Shop by aisle and Meals, side by side under the add box. Meals alone takes the row. */
+.list-actions { display: flex; gap: var(--space-3); margin: calc(-1 * var(--space-2)) 0 var(--space-6); }
+.list-actions .btn { flex: 1 1 0; min-width: 0; }
+.list-actions .btn[hidden] { display: none; }
+#open-meals-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Restock suggestions: add (+) or not now (x). */
+.restock-row { padding-right: var(--space-2); }
+.restock-row .restock-add { flex: none; border-radius: 50%; color: var(--primary); box-shadow: none; }
+.dark .restock-row .restock-add { color: var(--primary-strong); }
 
 /* The item is a button (tap to change its aisle) that still reads as a plain row. */
 .shop-item { display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: none; border: 0;
