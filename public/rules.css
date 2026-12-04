@@ -1,0 +1,12 @@
+/* House rules on Home: plain list rows (see .list/.row in style.css). The quiet-hours row
+   carries a status on the right that turns to the accent while quiet hours are on. */
+
+.rules .row { align-items: flex-start; padding-block: var(--space-2); }
+.rules .row .ico { margin-top: var(--space-1); }
+.rules .row .name { font-weight: 600; }
+.rules .row .sub { font-size: var(--text-sm); line-height: 1.4; }
+
+.quiet-status { display: inline-block; margin-left: var(--space-1); padding: 1px var(--space-2); vertical-align: 1px; border-radius: 999px;
+  font-size: var(--text-xs); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
+  background: var(--muted); color: var(--muted-foreground); }
+#quiet.on .quiet-status { background: var(--primary); color: var(--primary-foreground); }

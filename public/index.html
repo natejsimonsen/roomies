@@ -32,6 +32,7 @@
 <link rel="stylesheet" href="/scorer.css">
 <link rel="stylesheet" href="/history.css">
 <link rel="stylesheet" href="/notify.css">
+<link rel="stylesheet" href="/rules.css">
 <link rel="stylesheet" href="/shop.css">
 <link rel="stylesheet" href="/desktop.css">
 </head>
@@ -71,6 +72,10 @@
     <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-bath" viewBox="0 0 24 24"><path d="M9 6 6.5 3.5a1.5 1.5 0 0 0-1-.5C4.683 3 4 3.683 4 4.5V17a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="M10 5 8 7"/><path d="M2 12h20"/><path d="M7 19v2"/><path d="M17 19v2"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0l1.58 6.13a2 2 0 0 0 1.44 1.44l6.13 1.58a.5.5 0 0 1 0 .96l-6.13 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
     <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></symbol>
   </defs>
 </svg>
@@ -146,6 +151,27 @@
     <div class="group house">
       <div class="group-head"><h2>Address &amp; Wi-Fi</h2><button id="house-edit" class="btn" data-variant="ghost" data-size="sm">Edit</button></div>
       <div id="house" class="house-cards"></div>
+    </div>
+    <!-- House rules: the everyday expectations from the move-in agreement. Quiet hours update live. -->
+    <div class="group rules">
+      <div class="group-head"><h2>House rules</h2></div>
+      <div class="list">
+        <div id="quiet" class="row"></div>
+        <div class="row"><span class="ico"><svg class="i"><use href="#i-users"/></svg></span>
+          <div class="grow"><div class="name">More than 4 people? Ask first</div><div class="sub">Give a heads-up and get an okay before a gathering.</div></div></div>
+        <div class="row"><span class="ico"><svg class="i"><use href="#i-sparkles"/></svg></span>
+          <div class="grow"><div class="name">Keep shared spaces guest-ready</div><div class="sub">Tidy enough to clean up in under 5 minutes. Your room is up to you.</div></div></div>
+        <div class="row"><span class="ico"><svg class="i"><use href="#i-bath"/></svg></span>
+          <div class="grow"><div class="name">Stay on your side of the bathroom</div><div class="sub">Close the shower curtain after showering.</div></div></div>
+        <div class="row"><span class="ico"><svg class="i"><use href="#i-wallet"/></svg></span>
+          <div class="grow"><div class="name">Split shared supplies</div><div class="sub">Toilet paper, dish soap, trash bags.</div></div></div>
+        <div class="row"><span class="ico"><svg class="i"><use href="#i-calendar"/></svg></span>
+          <div class="grow"><div class="name">Missed rent? Pay within 2 weeks</div><div class="sub">Two missed payments, we talk and adjust. Three, time to leave the lease.</div></div></div>
+        <div class="row"><span class="ico"><svg class="i"><use href="#i-chat"/></svg></span>
+          <div class="grow"><div class="name">Talk early and directly</div><div class="sub">Stay respectful, with a culture of grace.</div></div></div>
+        <div class="row"><span class="ico"><svg class="i"><use href="#i-monitor"/></svg></span>
+          <div class="grow"><div class="name">No TV in the living room</div><div class="sub">Your own tech is fine. Password-protect anything that goes online.</div></div></div>
+      </div>
     </div>
     <button id="open-notify" class="history-link"><svg class="i"><use href="#i-bell"/></svg><span>Notifications</span><svg class="i chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
     <button id="open-history" class="history-link"><svg class="i"><use href="#i-history"/></svg><span>History &amp; backup</span><svg class="i chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>

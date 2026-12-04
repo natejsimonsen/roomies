@@ -258,6 +258,28 @@ function openHouse() {
   d.returnValue = '';
   d.showModal();
 }
+
+// ---------- house rules: quiet hours ----------
+// Sun-Thu nights are quiet 11 PM-7 AM; Fri and Sat nights 1 AM-7:45 AM.
+function quietNight(day) { // the quiet stretch for the night that begins on `day`
+  const at = (dd, h, m) => { const d = new Date(day); d.setDate(d.getDate() + dd); d.setHours(h, m, 0, 0); return d; };
+  const weekend = day.getDay() === 5 || day.getDay() === 6;
+  return weekend ? [at(1, 1, 0), at(1, 7, 45)] : [at(0, 23, 0), at(1, 7, 0)];
+}
+const quietClock = d => d.toLocaleTimeString([], { hour: 'numeric', minute: d.getMinutes() ? '2-digit' : undefined });
+function renderQuiet() {
+  const now = new Date(), midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
+  const nights = [-1, 0, 1].map(dd => { const d = new Date(midnight); d.setDate(d.getDate() + dd); return quietNight(d); });
+  const cur = nights.find(([a, b]) => now >= a && now < b);
+  const next = nights.find(([a]) => a > now);
+  const q = $('#quiet');
+  q.classList.toggle('on', !!cur);
+  q.innerHTML = `<span class="ico">${icon('moon')}</span>
+    <div class="grow"><div class="name">Quiet hours <span class="quiet-status">${cur ? `On till ${quietClock(cur[1])}` : `From ${quietClock(next[0])}`}</span></div>
+      <div class="sub">Sun–Thu nights, 11 PM – 7 AM<br>Fri &amp; Sat nights, 1 AM – 7:45 AM</div></div>`;
+}
+renderQuiet();
+setInterval(renderQuiet, 60000);
 $('#house-edit').onclick = openHouse;
 
 // ---------- notifications (ntfy) ----------
