@@ -32,6 +32,7 @@
 <link rel="stylesheet" href="/scorer.css">
 <link rel="stylesheet" href="/history.css">
 <link rel="stylesheet" href="/notify.css">
+<link rel="stylesheet" href="/shop.css">
 <link rel="stylesheet" href="/desktop.css">
 </head>
 <body>
@@ -93,6 +94,7 @@
       </div>
       <div id="for-picker" class="pills" role="radiogroup" aria-label="Who it's for"></div>
     </form>
+    <button id="start-shop" class="btn shop-start" data-variant="outline" hidden><svg class="i"><use href="#i-cart"/></svg>Shop by aisle</button>
     <div id="grocery-groups"></div>
     <div id="grocery-empty" class="empty-state" hidden>
       <svg class="i lg"><use href="#i-cart"/></svg>
@@ -147,6 +149,16 @@
     </div>
     <button id="open-notify" class="history-link"><svg class="i"><use href="#i-bell"/></svg><span>Notifications</span><svg class="i chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
     <button id="open-history" class="history-link"><svg class="i"><use href="#i-history"/></svg><span>History &amp; backup</span><svg class="i chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+  </section>
+
+  <!-- Shopping: the open list by store aisle, in walking order. Reached from the List tab. -->
+  <section id="tab-shop" class="tab">
+    <div id="shop-groups"></div>
+    <div id="shop-empty" class="empty-state" hidden>
+      <svg class="i lg"><use href="#i-check-all"/></svg>
+      <h2>All done</h2>
+      <p>Everything on the list is in the cart.</p>
+    </div>
   </section>
 
   <!-- History: everything either of you has ever done, deletes included. Reached from the bottom of Home. -->
@@ -298,6 +310,14 @@
     <header><h2 id="notify-title">Notifications</h2><p id="notify-sub"></p></header>
     <section id="notify-body"></section>
     <footer><button value="close" class="btn" data-variant="outline">Done</button></footer>
+  </form>
+</dialog>
+
+<dialog id="aisle-dialog" class="dialog" aria-labelledby="aisle-title">
+  <form method="dialog">
+    <header><h2 id="aisle-title"></h2><p>Which aisle is it in? It stays there next time too.</p></header>
+    <section><div id="aisle-pills" class="pills aisle-pills" role="radiogroup" aria-labelledby="aisle-title"></div></section>
+    <footer><button value="cancel" class="btn" data-variant="outline">Cancel</button></footer>
   </form>
 </dialog>
 

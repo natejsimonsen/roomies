@@ -11,7 +11,10 @@ npm dependencies at runtime, and a single SQLite database.
 ## What's in it
 
 - **List.** Groceries for you, for your roommate, or shared. Check things off
-  and they clear themselves after two days.
+  and they clear themselves after two days. The local model sorts each item
+  into its store aisle, and **Shop by aisle** shows the whole list in walking
+  order: produce together, then bakery, meat, dairy, and so on. Tap an item
+  there to move it; anything you've bought before keeps its aisle.
 - **Money.** Charge your roommate for something, split it in half, all of it,
   a custom amount, or item by item from a receipt. Mark charges paid one at a
   time or all at once. Rent and other bills can repeat weekly or monthly.

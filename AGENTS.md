@@ -22,12 +22,17 @@ app does.
   'guess'`), then `queueIcon()` asks Ollama to pick from `GAME_ICONS` and sets
   `icon_by = 'ai'`. One picked by hand (`'you'`) is never overwritten. Games
   still on a guess are retried at startup.
+- Grocery aisles work the same way: `placeAisle()` gives a new item the aisle
+  it had last time, or a keyword guess (`AISLE_WORDS`), and `queueAisles()`
+  batches guesses into one model call. `AISLES` in `server.js` is the list in
+  store-walking order; the client gets the names as `S.aisles`. All model
+  work runs one job at a time through `queueModel()`.
 - Screens are `<section id="tab-NAME" class="tab">` switched by `showTab()`.
   Games and History aren't in the tab bar; `MODE_HOME` in `app.js` says where
   their Done button goes back to.
 - Each feature has its own CSS file on top of `style.css` (tokens, shared
   components): `form.css`, `desktop.css`, `games.css`, `scorer.css` (the
-  full-screen scorer), `history.css`.
+  full-screen scorer), `history.css`, `shop.css`.
 - The app stops polling while any `<dialog>` is open, so a sheet never
   re-renders under someone's thumb. Anything a dialog needs to watch live
   fetches it itself (see `watchIcon()` in `games.js`).

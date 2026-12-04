@@ -139,6 +139,10 @@ const STICKY_COLORS = ['yellow', 'pink', 'blue', 'green', 'orange', 'purple'];
 // Who wants the item: a person id, or NULL for "both of us".
 if (!db.prepare("SELECT 1 FROM pragma_table_info('groceries') WHERE name = 'for_person'").get())
   db.exec('ALTER TABLE groceries ADD COLUMN for_person INTEGER REFERENCES people(id)');
+// Which store section an item is in, and who put it there: 'guess' (keywords), 'ai' (the local model) or 'you'.
+for (const col of ['aisle', 'aisle_by'])
+  if (!db.prepare('SELECT 1 FROM pragma_table_info(\'groceries\') WHERE name = ?').get(col))
+    db.exec(`ALTER TABLE groceries ADD COLUMN ${col} TEXT`);
 if (db.prepare('SELECT COUNT(*) n FROM people').get().n === 0) {
   const ins = db.prepare('INSERT INTO people (id, name) VALUES (?, ?)');
   ins.run(1, 'Nate');
@@ -252,6 +256,7 @@ function state() {
     // A year back covers every range the games overview shows.
     plays: db.prepare("SELECT * FROM plays WHERE deleted_at IS NULL AND date >= date('now', 'localtime', '-366 days') ORDER BY date DESC, id DESC").all()
       .map(p => ({ ...p, rounds: p.rounds ? JSON.parse(p.rounds) : null })),
+    aisles: AISLES.map(([name]) => name),
     model: VISION_MODEL,
   };
 }
@@ -335,8 +340,80 @@ async function pickIcon(id) {
   bump();
 }
 // One at a time, behind any receipt scan already using the model.
-let iconQueue = Promise.resolve();
-const queueIcon = id => { iconQueue = iconQueue.then(() => pickIcon(id)).catch(err => console.error('icon', err.message)); };
+let modelQueue = Promise.resolve();
+const queueModel = (what, fn) => { modelQueue = modelQueue.then(fn).catch(err => console.error(what, err.message)); };
+const queueIcon = id => queueModel('icon', () => pickIcon(id));
+
+// ---------- grocery aisles: the list sorted the way you walk a store ----------
+// In walking order. The hints are for the model.
+const AISLES = [
+  ['Produce', 'fresh fruit, vegetables, salad, fresh herbs, potatoes, onions, garlic, tofu'],
+  ['Bakery', 'bread, bagels, tortillas, buns, muffins, cakes'],
+  ['Deli', 'sliced meats and cheeses, rotisserie chicken, hummus, prepared food'],
+  ['Meat & seafood', 'raw meat, chicken, fish, shrimp, sausage, bacon'],
+  ['Dairy & eggs', 'milk, cheese, yogurt, butter, eggs, cream, oat and other plant milks'],
+  ['Frozen', 'ice cream, frozen meals, frozen vegetables and fruit, pizza, ice'],
+  ['Pantry', 'pasta, rice, beans, canned goods, soup, sauces, condiments, oil, vinegar, cereal, oats, peanut butter, jam, honey, coffee, tea'],
+  ['Baking & spices', 'flour, sugar, baking soda, yeast, chocolate chips, salt, pepper, dried spices and seasonings, vanilla'],
+  ['Snacks', 'chips, crackers, cookies, candy, nuts, popcorn, granola bars'],
+  ['Drinks', 'water, soda, juice, sparkling water, energy drinks'],
+  ['Alcohol', 'beer, wine, liquor, hard seltzer'],
+  ['Household', 'cleaning supplies, paper towels, toilet paper, trash bags, dish soap, laundry, batteries, light bulbs, pet food'],
+  ['Personal care', 'shampoo, soap, toothpaste, deodorant, razors, medicine, vitamins'],
+  ['Other', 'anything that fits nowhere else'],
+];
+const AISLE_NAMES = AISLES.map(([n]) => n);
+// Shown at once while the model thinks. Order matters: "ice cream" is Frozen before "cream" is Dairy.
+const AISLE_WORDS = [
+  ['Frozen', /\bfrozen|ice cream|popsicle|\bice\b/],
+  ['Alcohol', /\bbeers?\b|\bwine|vodka|whiske?y|\bgin\b|\brum\b|tequila|seltzer|\bipa\b/],
+  ['Baking & spices', /flour|sugar|baking|yeast|vanilla|cinnamon|paprika|cumin|oregano|spice|seasoning|\bsalt\b|black pepper|peppercorn|chocolate chips/],
+  ['Dairy & eggs', /milk|cheese|yogh?urt|(?<!(peanut|almond|apple) )butter(?! ?nut)|\beggs?\b|cream|kefir|half and half/],
+  ['Meat & seafood', /chicken|beef|pork|steak|turkey|salmon|tuna steak|shrimp|\bfish|sausage|bacon|lamb|\bribs?\b/],
+  ['Deli', /\bdeli|salami|prosciutto|hummus|rotisserie|sliced/],
+  ['Bakery', /bread|bagel|tortilla|\bbuns?\b|muffin|croissant|baguette|pita|\bcake/],
+  ['Produce', /apple|banana|orange|lemon|lime|berr(y|ies)|grape|avocado|tomato|lettuce|spinach|kale|onion|garlic|potato|carrot|celery|pepper|cucumber|broccoli|mushroom|cilantro|basil|parsley|ginger|fruit|veg|salad|zucchini|squash|peach|pear|mango|melon|corn|tofu/],
+  ['Drinks', /water|soda|juice|coke|pepsi|sprite|la ?croix|gatorade|kombucha|energy drink/],
+  ['Snacks', /chips|cracker|cookie|candy|chocolate|\bnuts\b|almonds|popcorn|pretzel|granola|bars?$/],
+  ['Pantry', /pasta|spaghetti|noodle|rice|beans|\bcan(ned)?\b|soup|sauce|ketchup|mustard|mayo|\boil\b|vinegar|cereal|oats|oatmeal|peanut butter|jam|jelly|honey|coffee|\btea\b|salsa|broth/],
+  ['Household', /paper towel|toilet paper|\btp\b|trash bag|garbage bag|detergent|dish soap|sponge|bleach|cleaner|wipes|foil|plastic wrap|ziploc|batter(y|ies)|light ?bulb|napkin|laundry|dryer sheet|pet|cat |dog /],
+  ['Personal care', /shampoo|conditioner|\bsoap|toothpaste|toothbrush|floss|deodorant|razor|lotion|sunscreen|tylenol|advil|ibuprofen|vitamin|tampon|\bpads\b|tissues|q-?tips/],
+];
+const guessAisle = name => AISLE_WORDS.find(([, re]) => re.test(String(name).toLowerCase()))?.[0] || 'Other';
+// The same thing bought before keeps the aisle it ended up in (by the model or by hand).
+const knownAisle = db.prepare(`SELECT aisle, aisle_by FROM groceries
+  WHERE name = ? COLLATE NOCASE AND aisle_by IN ('ai', 'you') ORDER BY aisle_by = 'you' DESC, id DESC LIMIT 1`);
+// Gives a new item its aisle; true when it's only a guess and the model should look.
+function placeAisle(id) {
+  const g = row('groceries', id), known = knownAisle.get(g.name);
+  db.prepare('UPDATE groceries SET aisle = ?, aisle_by = ? WHERE id = ?').run(known?.aisle ?? guessAisle(g.name), known?.aisle_by ?? 'guess', id);
+  return !known;
+}
+// Items added close together go to the model in one request.
+const aislePending = new Set();
+function queueAisles(ids) {
+  if (!ids.length) return;
+  const idle = !aislePending.size;
+  ids.forEach(id => aislePending.add(id));
+  if (idle) queueModel('aisles', pickAisles);
+}
+async function pickAisles() {
+  const items = [...aislePending].map(id => row('groceries', id)).filter(g => g && !g.deleted_at && g.aisle_by === 'guess');
+  aislePending.clear();
+  if (!items.length) return;
+  const t = Date.now();
+  const reply = await ollama({
+    content: 'Sort a grocery list by where each item is found in a typical American supermarket. Sections:\n'
+      + AISLES.map(([n, hint]) => `${n}: ${hint}`).join('\n')
+      + '\n\nFor each numbered item, give its section.\n' + items.map((g, n) => `${n}. ${g.name}`).join('\n'),
+  }, { format: { type: 'object', properties: Object.fromEntries(items.map((_, n) => [n, { type: 'string', enum: AISLE_NAMES }])), required: items.map((_, n) => String(n)) } });
+  const out = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? '{}');
+  const set = db.prepare("UPDATE groceries SET aisle = ?, aisle_by = 'ai' WHERE id = ? AND aisle_by = 'guess' AND deleted_at IS NULL");
+  let changed = 0;
+  items.forEach((g, n) => { if (AISLE_NAMES.includes(out[n])) changed += Number(set.run(out[n], g.id).changes); });
+  console.log(`aisles for ${items.length} item${items.length === 1 ? '' : 's'} (${((Date.now() - t) / 1000).toFixed(1)}s): ${items.map((g, n) => `${g.name} → ${out[n]}`).join(', ')}`);
+  if (changed) bump();
+}
 
 // Two passes: the model reads digits far more accurately when it only has to
 // transcribe, and extracts fields more reliably from text than from pixels.
@@ -574,6 +651,9 @@ for (const g of db.prepare("SELECT * FROM games WHERE deleted_at IS NULL AND (ic
   if (!g.icon) db.prepare("UPDATE games SET icon = ?, icon_by = 'guess' WHERE id = ?").run(guessIcon(g.name), g.id);
   queueIcon(g.id);
 }
+// Same for list items still on a keyword guess (or added before aisles existed).
+queueAisles(db.prepare("SELECT id FROM groceries WHERE deleted_at IS NULL AND done = 0 AND (aisle IS NULL OR aisle_by = 'guess')").all()
+  .map(g => g.id).filter(id => row('groceries', id).aisle_by === 'guess' || placeAisle(id)));
 
 const routes = {
   'GET /api/state': () => state(),
@@ -676,7 +756,9 @@ const routes = {
   'POST /api/groceries': ({ body, actor }) => {
     const names = String(body.name || '').split(/\n|,/).map(s => s.trim()).filter(Boolean);
     const ins = db.prepare('INSERT INTO groceries (name, added_by, for_person) VALUES (?, ?, ?)');
-    for (const n of names) logRow(actor, 'add', 'added', 'groceries', Number(ins.run(n, body.added_by ?? null, body.for_person ?? null).lastInsertRowid));
+    const ids = names.map(n => Number(ins.run(n, body.added_by ?? null, body.for_person ?? null).lastInsertRowid));
+    for (const id of ids) logRow(actor, 'add', 'added', 'groceries', id);
+    queueAisles(ids.filter(placeAisle));
     bump();
   },
   'PATCH /api/groceries/:id': ({ id, body, actor }) => {
@@ -684,6 +766,13 @@ const routes = {
     if ('for_person' in body) {
       db.prepare('UPDATE groceries SET for_person = ? WHERE id = ?').run(body.for_person ?? null, id);
       log(actor, 'list', 'edit', `moved "${g.name}" to ${body.for_person ? `${pname(body.for_person)}'s list` : 'the shared list'}`, { table: 'groceries', id });
+      bump();
+      return;
+    }
+    if ('aisle' in body) {
+      if (!AISLE_NAMES.includes(body.aisle)) throw Object.assign(new Error('Pick an aisle'), { code: 400 });
+      db.prepare("UPDATE groceries SET aisle = ?, aisle_by = 'you' WHERE id = ?").run(body.aisle, id);
+      log(actor, 'list', 'edit', `moved "${g.name}" to ${body.aisle}`, { table: 'groceries', id, data: { before: g } });
       bump();
       return;
     }

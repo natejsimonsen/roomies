@@ -56,13 +56,14 @@ function ago(sqlTime) {
 }
 
 // ---------- rendering ----------
-const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games', history: 'History' };
+const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games', history: 'History', shop: 'Shopping' };
 
 function render() {
   $('#who .avatar-btn').textContent = me ? name(me)[0].toUpperCase() : '?';
   if (me) $('#who .avatar-btn').dataset.person = pnum(me); else delete $('#who .avatar-btn').dataset.person;
   $('#who-name').textContent = me ? name(me) : 'You';
   renderGroceries();
+  renderShop();
   renderMoney();
   renderNotes();
   renderHouse();
@@ -75,8 +76,9 @@ function renderGroceries() {
   const forMe = store.get('for') ?? 'me';
   $('#for-picker').innerHTML = pills('for', [['me', who(me, true)], ['both', 'Shared'], ['them', who(o.id, true)]], forMe);
 
-  const open = S.groceries.filter(g => !g.done);
+  const open = byAisle(S.groceries.filter(g => !g.done));
   const done = S.groceries.filter(g => g.done);
+  $('#start-shop').hidden = !open.length;
   const groups = [
     [does(me, 'want'), open.filter(g => g.for_person === me), pnum(me)],
     ['Shared', open.filter(g => g.for_person == null), 0],
@@ -101,6 +103,37 @@ function renderGroceries() {
     </div>` : '');
   $('#grocery-empty').hidden = S.groceries.length > 0;
   lastAdded = null;
+}
+
+// Store walking order; the server picks each item's aisle (a quick guess, then the local model).
+const aisleRank = g => { const i = S.aisles.indexOf(g.aisle); return i < 0 ? S.aisles.length : i; };
+const byAisle = items => [...items].sort((a, b) => aisleRank(a) - aisleRank(b) || b.id - a.id);
+
+// Shopping: every open item grouped by aisle. Whose it is shows as the checkbox color and a "for" line.
+function renderShop() {
+  const open = byAisle(S.groceries.filter(g => !g.done));
+  const done = S.groceries.filter(g => g.done);
+  const aisles = [...new Set(open.map(g => g.aisle || 'Other'))];
+  const row = g => `
+    <div class="row ${g.done ? 'done' : ''}" data-id="${g.id}"${g.for_person ? ` data-person="${pnum(g.for_person)}"` : ''}>
+      <input type="checkbox" class="input" ${g.done ? 'checked' : ''} aria-label="Got ${esc(g.name)}">
+      <button type="button" class="grow shop-item" aria-label="${esc(g.name)}, ${esc(g.aisle || 'Other')}. Change aisle">
+        <span class="name">${esc(g.name)}</span>
+        ${g.for_person ? `<span class="sub">for ${esc(who(g.for_person))}</span>` : ''}
+      </button>
+    </div>`;
+  $('#shop-groups').innerHTML = aisles.map(a => {
+    const items = open.filter(g => (g.aisle || 'Other') === a);
+    return `<div class="group">
+      <div class="group-head"><h2>${esc(a)}</h2><span class="count">${items.length}</span></div>
+      <div class="list">${items.map(row).join('')}</div>
+    </div>`;
+  }).join('') + (done.length ? `
+    <div class="group">
+      <div class="group-head"><h2>In the cart</h2><span class="count">${done.length}</span></div>
+      <div class="list">${done.map(row).join('')}</div>
+    </div>` : '');
+  $('#shop-empty').hidden = open.length > 0;
 }
 
 const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -357,7 +390,7 @@ $('#theme-toggle').onclick = () => {
 renderThemeToggle();
 
 // ---------- tabs ----------
-const MODE_HOME = { games: 'list', history: 'home' };
+const MODE_HOME = { games: 'list', history: 'home', shop: 'list' };
 function showTab(tab) {
   $$('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
@@ -403,6 +436,26 @@ $('#grocery-groups').onclick = async e => {
     await act('PATCH', `/api/groceries/${g.id}`, { done: e.target.checked });
   }
 };
+
+$('#start-shop').onclick = () => showTab('shop');
+$('#shop-groups').onclick = async e => {
+  const row = e.target.closest('.row'); if (!row) return;
+  const g = S.groceries.find(x => x.id === Number(row.dataset.id));
+  if (e.target.matches('input[type=checkbox]')) return act('PATCH', `/api/groceries/${g.id}`, { done: e.target.checked });
+  if (e.target.closest('.shop-item')) openAisle(g);
+};
+// The model gets most things right; this is for the ones it doesn't.
+function openAisle(g) {
+  const d = $('#aisle-dialog');
+  $('#aisle-title').textContent = g.name;
+  $('#aisle-pills').innerHTML = pills('aisle', S.aisles.map(a => [a, a]), g.aisle);
+  $('#aisle-pills').onchange = async e => {
+    d.close();
+    await act('PATCH', `/api/groceries/${g.id}`, { aisle: e.target.value });
+    toast(`Moved to ${e.target.value}`);
+  };
+  d.showModal();
+}
 
 // ---------- expense editor ----------
 const dlg = $('#expense-dialog'), form = $('#expense-form');

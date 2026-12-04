@@ -1,0 +1,14 @@
+/* Shopping: the list by aisle. */
+.shop-start { width: 100%; margin: calc(-1 * var(--space-2)) 0 var(--space-6); }
+.shop-start[hidden] { display: none; }
+
+/* The item is a button (tap to change its aisle) that still reads as a plain row. */
+.shop-item { display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: none; border: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) 0; margin: 0; color: inherit; font: inherit; cursor: pointer;
+  min-height: 44px; justify-content: center; }
+#shop-groups .row { padding-right: 0; }
+#shop-groups .row:has(.input:checked) .name { color: var(--muted-foreground); text-decoration: line-through; }
+
+/* Aisle picker: two columns of pills. */
+.aisle-pills { display: grid; grid-template-columns: 1fr 1fr; }
+.aisle-pills span { padding-inline: var(--space-2); }
