@@ -117,6 +117,8 @@
 .house-empty > .i { width: 36px; height: 36px; padding: 8px; border-radius: 10px; background: var(--primary-soft, var(--muted)); color: var(--primary); }
 .house-empty > span { display: flex; flex-direction: column; gap: 2px; }
 .house-empty:hover { background: var(--accent); }
+.housedj { margin-bottom: var(--space-6, 24px); }
+.dj-links { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); padding-left: calc(36px + var(--space-3, 12px)); }
 @media (min-width: 768px) {
   .house-card.wifi { flex-direction: row; align-items: center; }
   .house-card.wifi .wifi-info { flex: 1; }

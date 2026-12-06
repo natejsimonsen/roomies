@@ -67,6 +67,7 @@ function render() {
   renderMoney();
   renderNotes();
   renderHouse();
+  renderDj();
   renderGames();
   renderMeals();
   if ($('#tab-history').classList.contains('active')) loadHistory(true);
@@ -252,6 +253,31 @@ function renderHouse() {
       </div>
       <figure class="qr"><div class="qr-tile">${wifiQr(h)}</div><figcaption>Scan with a phone camera to join</figcaption></figure>
     </div>` : '');
+}
+
+// House DJ: anyone on the house Wi-Fi scans to open it and queue songs.
+function renderDj() {
+  const url = S.housedj_url;
+  $('.housedj').hidden = !url;
+  if (!url || $('#housedj').dataset.url === url) return;
+  $('#housedj').dataset.url = url;
+  let qr = '';
+  if (typeof qrcode === 'function') {
+    const q = qrcode(0, 'M'); q.addData(url); q.make();
+    qr = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true, alt: 'QR code to open House DJ' });
+  }
+  $('#housedj').innerHTML = `<div class="card house-card wifi">
+      <div class="wifi-info">
+        <div class="house-row"><span class="ico">${icon('music')}</span>
+          <div class="grow"><div class="house-value">Queue songs on the speaker</div>
+            <div class="muted small">Pair over Bluetooth and press play, or add songs from the app. Works on the house Wi-Fi.</div></div></div>
+        <div class="dj-links">
+          <a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${icon('music')}Open House DJ</a>
+          <a class="btn" data-variant="outline" href="${esc(new URL('android', url).href)}" rel="noopener">${icon('download')}Android app</a>
+        </div>
+      </div>
+      <figure class="qr"><div class="qr-tile">${qr}</div><figcaption>Scan with a phone camera to join</figcaption></figure>
+    </div>`;
 }
 
 $('#house').addEventListener('click', e => {

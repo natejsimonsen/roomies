@@ -12,6 +12,8 @@ const PORT = Number(process.env.PORT || 3456);
 const HOST = process.env.HOST || '127.0.0.1';
 const OLLAMA = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 const VISION_MODEL = process.env.VISION_MODEL || 'gemma4:12b';
+// House DJ (~/Code/share-er) on the Beelink. A LAN address, so guests on the Wi-Fi can scan in too.
+const HOUSEDJ_URL = process.env.HOUSEDJ_URL || 'http://192.168.1.243:8787/';
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const RECEIPTS = path.join(DATA, 'receipts');
 const PUBLIC = path.join(__dirname, 'public');
@@ -299,6 +301,7 @@ function state() {
       ORDER BY done, id DESC`).all(),
     notes: db.prepare('SELECT body, updated_by, updated_at FROM notes WHERE id = 1').get(),
     stickies: db.prepare(`SELECT * FROM stickies WHERE deleted_at IS NULL ORDER BY due_date IS NULL, due_date, updated_at DESC`).all(),
+    housedj_url: HOUSEDJ_URL,
     house: db.prepare('SELECT address, wifi_ssid, wifi_password, wifi_security FROM house WHERE id = 1').get(),
     recurring: db.prepare('SELECT * FROM recurring WHERE deleted_at IS NULL ORDER BY next_date').all().map(r => ({ ...r, shares: JSON.parse(r.shares) })),
     games: db.prepare('SELECT * FROM games WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE').all(),
