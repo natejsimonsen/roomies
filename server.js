@@ -163,6 +163,42 @@ db.exec(`
     until TEXT NOT NULL
   );
 `);
+// Chores: things that come round again (water the plants, wash the sheets). Shared ones both of you
+// see; a personal one (owner set) only its owner ever sees, here, in History and on their calendar.
+// chore_log is every time one was done or skipped, with what it undoes back to.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS chores (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    owner INTEGER REFERENCES people(id),    -- personal: only this person sees it; NULL is shared
+    assignee INTEGER REFERENCES people(id), -- shared: whose job (whose turn, when rotating); NULL is either of you
+    rotate INTEGER NOT NULL DEFAULT 0,      -- shared: the turn passes to the other person each time it's done
+    repeat TEXT NOT NULL DEFAULT 'days',    -- days (counted from when it's done) | weekly | monthly | once
+    every INTEGER NOT NULL DEFAULT 7,       -- every N days / weeks / months
+    weekdays TEXT NOT NULL DEFAULT '',      -- weekly: '0,3' (Sunday is 0)
+    anchor TEXT NOT NULL,                   -- weekly and monthly schedules count from this day
+    due_date TEXT,                          -- next time it's due; NULL once a one-off is done
+    remind_due INTEGER NOT NULL DEFAULT 1,
+    remind_overdue INTEGER NOT NULL DEFAULT 0,
+    reminded_on TEXT,
+    created_by INTEGER REFERENCES people(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS chore_log (
+    id INTEGER PRIMARY KEY,
+    chore_id INTEGER NOT NULL REFERENCES chores(id),
+    person INTEGER REFERENCES people(id),
+    skipped INTEGER NOT NULL DEFAULT 0,
+    date TEXT NOT NULL,                     -- the day it was done
+    prev_due TEXT,                          -- undo puts these back
+    prev_assignee INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+`);
 // The day a note's reminder went out (so it goes out once), and where each person takes Zelle.
 for (const [t, col] of [['stickies', 'reminded_on'], ['people', 'zelle']])
   if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = ?`).get(col))
@@ -288,8 +324,10 @@ function restock() {
 }
 const restockEvery = name => restock().find(r => r.name.toLowerCase() === String(name).trim().toLowerCase())?.every;
 
-function state() {
+// actor: who's asking. Their own personal chores come along; the other person's never do.
+function state(actor) {
   materializeRecurring();
+  const mine = actor ?? -1;
   return {
     version,
     people: people(),
@@ -318,6 +356,12 @@ function state() {
     meal_book: db.prepare(`SELECT name, ingredients FROM meals WHERE deleted_at IS NULL AND id IN
         (SELECT MAX(id) FROM meals WHERE deleted_at IS NULL GROUP BY name COLLATE NOCASE) ORDER BY id DESC LIMIT 200`).all()
       .map(m => ({ ...m, ingredients: JSON.parse(m.ingredients) })),
+    chores: db.prepare(`SELECT * FROM chores WHERE deleted_at IS NULL AND (owner IS NULL OR owner = ?)
+      ORDER BY due_date IS NULL, due_date, name COLLATE NOCASE`).all(mine),
+    // Half a year of who did what, for "last done" and who's been pulling their weight.
+    chore_log: db.prepare(`SELECT l.* FROM chore_log l JOIN chores c ON c.id = l.chore_id
+      WHERE l.deleted_at IS NULL AND c.deleted_at IS NULL AND (c.owner IS NULL OR c.owner = ?)
+        AND l.date >= date('now', 'localtime', '-183 days') ORDER BY l.id DESC`).all(mine),
     model: VISION_MODEL,
   };
 }
@@ -627,8 +671,8 @@ const pname = id => people().find(p => p.id === Number(id))?.name ?? 'someone';
 const otherOf = id => people().find(p => p.id !== Number(id))?.id;
 const row = (table, id) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
 // Soft-deletable tables and the section of the app each belongs to.
-const SECTION = { expenses: 'money', recurring: 'money', groceries: 'list', stickies: 'notes', games: 'games', plays: 'games', meals: 'meals' };
-const NOUN = { expenses: 'charge', recurring: 'recurring charge', groceries: 'list item', stickies: 'note', games: 'game', plays: 'game result', meals: 'meal' };
+const SECTION = { expenses: 'money', recurring: 'money', groceries: 'list', stickies: 'notes', games: 'games', plays: 'games', meals: 'meals', chores: 'chores' };
+const NOUN = { expenses: 'charge', recurring: 'recurring charge', groceries: 'list item', stickies: 'note', games: 'game', plays: 'game result', meals: 'meal', chores: 'chore' };
 const DESCRIBE = {
   expenses: e => { const sh = JSON.parse(e.shares), d = otherOf(e.paid_by);
     return `"${e.description}": ${pname(e.paid_by)} paid ${fmt$(e.amount_cents)}, ${pname(d)} owes ${fmt$(sh[d] ?? 0)}`; },
@@ -638,6 +682,7 @@ const DESCRIBE = {
   games: g => `"${g.name}"`,
   plays: p => `${row('games', p.game_id)?.name ?? 'a game'}, ${p.winner ? `${pname(p.winner)} won` : 'a tie'} (${p.date})`,
   meals: m => `"${m.name}" for ${new Date(m.date + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`,
+  chores: c => `"${c.name}" (${c.owner ? 'private, ' : ''}${scheduleText(c).replace(/^./, ch => ch.toLowerCase())})`,
 };
 const insEvent = db.prepare(`INSERT INTO events (person, section, action, summary, ref_table, ref_id, data, at)
   VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`);
@@ -700,6 +745,199 @@ function sendReminders() {
   }
 }
 
+// ---------- chores: schedules, reminders and the calendar feed ----------
+const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return localDate(x); };
+const weekday = d => new Date(d + 'T12:00').getDay();
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const ordinal = n => n + ((n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'));
+const choreDays = c => c.weekdays ? c.weekdays.split(',').map(Number) : [weekday(c.anchor)];
+// Same wording as the app's chore sheet.
+function scheduleText(c) {
+  const n = c.every, s = n === 1 ? '' : 's';
+  if (c.repeat === 'once') return 'Once';
+  if (c.repeat === 'days') return n === 1 ? 'Every day' : n % 7 === 0 ? `Every ${n / 7 === 1 ? '' : n / 7 + ' '}week${n / 7 === 1 ? '' : 's'} after it's done` : `Every ${n} days`;
+  if (c.repeat === 'weekly') return `Every ${n === 1 ? '' : n + ' '}week${s} on ${choreDays(c).sort().map(d => WEEKDAYS[d]).join(', ')}`;
+  return `Every ${n === 1 ? '' : n + ' '}month${s} on the ${ordinal(Number(c.anchor.slice(8, 10)))}`;
+}
+// The first day after `after` that a weekly or monthly schedule lands on. Both count from the anchor:
+// "every 2 weeks" means the anchor's week, two weeks on, and so on.
+function nextOn(c, after) {
+  if (c.repeat === 'weekly') {
+    const days = choreDays(c), start = addDays(c.anchor, -weekday(c.anchor));
+    for (let d = addDays(after, 1), i = 0; i < 7 * c.every + 7; i++, d = addDays(d, 1)) {
+      const weeks = Math.round(dayDiff(start, addDays(d, -weekday(d))) / 7);
+      if (weeks >= 0 && weeks % c.every === 0 && days.includes(weekday(d))) return d;
+    }
+  }
+  if (c.repeat === 'monthly') {
+    const [ay, am, ad] = c.anchor.split('-').map(Number);
+    for (let k = 0; k < 1200; k += c.every) {
+      const y = ay + Math.floor((am - 1 + k) / 12), m = (am - 1 + k) % 12;
+      const d = localDate(new Date(y, m, Math.min(ad, new Date(y, m + 1, 0).getDate()), 12)); // the 31st is Feb 28th
+      if (d > after) return d;
+    }
+  }
+  return null;
+}
+// After doing it on `day`. "Every 5 days" counts from then; a fixed schedule moves to its next slot after
+// whichever is later, the day it was due or today, so doing Sunday's chore on Saturday doesn't make it due Sunday too.
+// Skipping counts from the later of the two either way.
+function nextDue(c, day, { skip = false } = {}) {
+  if (c.repeat === 'once') return null;
+  const later = c.due_date && c.due_date > day ? c.due_date : day;
+  return c.repeat === 'days' ? addDays(skip ? later : day, c.every) : nextOn(c, later);
+}
+// Upcoming days it's due, for the calendar. Overdue shows up today.
+function choreDates(c, until, max = 60) {
+  const today = localDate(), out = [];
+  if (!c.due_date) return out;
+  let d = c.due_date < today ? today : c.due_date;
+  while (d && d <= until && out.length < max) {
+    out.push(d);
+    d = c.repeat === 'once' ? null : c.repeat === 'days' ? addDays(d, c.every) : nextOn(c, d);
+  }
+  return out;
+}
+const fail = msg => { throw Object.assign(new Error(msg), { code: 400 }); };
+// A live chore the person asking may see. Someone else's personal chore doesn't exist, as far as they know.
+function choreFor(id, actor) {
+  const c = row('chores', id);
+  if (!c || c.deleted_at || (c.owner && c.owner !== actor)) fail('That chore is gone');
+  return c;
+}
+// A chore from the form. Personal ones belong to whoever saved them.
+function choreFields(body, actor) {
+  const name = String(body.name ?? '').trim().slice(0, 80);
+  if (!name) fail('Name the chore');
+  const ids = people().map(p => p.id);
+  const owner = body.private ? actor : null;
+  if (body.private && !actor) fail('Pick who you are first');
+  const repeat = ['days', 'weekly', 'monthly', 'once'].includes(body.repeat) ? body.repeat : 'days';
+  const every = Math.min({ days: 365, weekly: 12, monthly: 24, once: 1 }[repeat], Math.max(1, Math.round(Number(body.every) || 1)));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(body.due ?? '')) fail(repeat === 'once' ? 'Pick a day' : 'Pick when it\'s next due');
+  const weekdays = repeat === 'weekly' ? [...new Set((body.weekdays || []).map(Number).filter(d => d >= 0 && d < 7))].sort().join(',') : '';
+  const c = {
+    name, owner, notes: String(body.notes ?? '').trim().slice(0, 1000),
+    assignee: owner ? null : ids.includes(Number(body.assignee)) ? Number(body.assignee) : null,
+    rotate: owner ? 0 : body.rotate ? 1 : 0,
+    repeat, every, weekdays, anchor: body.due, due_date: body.due,
+    remind_due: body.remind_due ? 1 : 0, remind_overdue: body.remind_overdue ? 1 : 0,
+  };
+  if (c.rotate && !c.assignee) c.assignee = actor ?? ids[0];
+  // "Every week on Sunday" starting on a Wednesday starts that Sunday.
+  if (repeat === 'weekly' && !choreDays(c).includes(weekday(c.anchor))) c.due_date = nextOn(c, addDays(c.anchor, -1));
+  // Due today and it's past the reminder hour: you're looking at it, no need to ping.
+  c.reminded_on = c.due_date <= localDate() && new Date().getHours() >= REMIND_HOUR ? localDate() : null;
+  return c;
+}
+const setting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v == null ? null : String(v));
+// Each calendar feed is a long random link: one for the house, one per person for their private chores.
+const calKey = who => who === 'house' ? 'cal_token_house' : `cal_token_${who}`;
+function calToken(who, { fresh = false } = {}) {
+  let t = setting(calKey(who));
+  if (!t || fresh) setSetting(calKey(who), t = crypto.randomBytes(18).toString('base64url'));
+  return t;
+}
+// Where calendar apps fetch feeds from. Google fetches from its own servers, so it needs an address outside
+// the tailnet: CAL_URL, e.g. a `tailscale funnel` that exposes only /cal. Otherwise the app's own address.
+const CAL_URL = process.env.CAL_URL || null;
+
+// ICS text: escaped values, CRLF lines folded at 75 bytes.
+const icsText = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+function icsFold(line) {
+  const parts = []; let cur = '', len = 0;
+  for (const ch of line) {
+    const b = Buffer.byteLength(ch);
+    if (len + b > (parts.length ? 74 : 75)) { parts.push(cur); cur = ''; len = 0; }
+    cur += ch; len += b;
+  }
+  return [...parts, cur].join('\r\n ');
+}
+const icsDay = d => d.replaceAll('-', '');
+function icsCalendar(name, events) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Roomies//Chores//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    `X-WR-CALNAME:${icsText(name)}`, 'X-WR-TIMEZONE:' + Intl.DateTimeFormat().resolvedOptions().timeZone,
+    'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H'];
+  for (const e of events) lines.push('BEGIN:VEVENT', `UID:${e.uid}@roomies`, `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${icsDay(e.date)}`, `DTEND;VALUE=DATE:${icsDay(addDays(e.date, 1))}`,
+    `SUMMARY:${icsText(e.title)}`, ...(e.desc ? [`DESCRIPTION:${icsText(e.desc)}`] : []),
+    ...(e.url ? [`URL:${e.url}`] : []), `CATEGORIES:${icsText(e.cat || 'Chores')}`, 'TRANSP:TRANSPARENT', 'END:VEVENT');
+  lines.push('END:VCALENDAR');
+  return lines.map(icsFold).join('\r\n') + '\r\n';
+}
+// Three months ahead of chores (and, on the house calendar if you want them, planned dinners).
+function calendarFeed(token) {
+  const who = token === setting(calKey('house')) ? 'house' : people().find(p => token === setting(calKey(p.id)))?.id;
+  if (!who) return null;
+  const name = who === 'house' ? 'Roomies chores' : `${pname(who)}'s chores (private)`;
+  if (setting('cal_on') !== '1') return icsCalendar(name, []); // off: subscribed calendars empty out
+  const today = localDate(), until = addDays(today, 92), click = readNtfy()?.click;
+  const chores = db.prepare(`SELECT * FROM chores WHERE deleted_at IS NULL AND due_date IS NOT NULL AND ${who === 'house' ? 'owner IS NULL' : 'owner = ?'}`)
+    .all(...(who === 'house' ? [] : [who]));
+  const events = [];
+  for (const c of chores) choreDates(c, until).forEach((d, i) => {
+    // Whose turn it is is only known for the next one; after that a rotating chore alternates.
+    const turn = c.assignee && (!c.rotate || i === 0) ? c.assignee : null;
+    const late = i === 0 && c.due_date < today;
+    events.push({ uid: `chore-${c.id}-${d}`, date: d,
+      title: `${late ? 'Overdue: ' : ''}${c.name}${turn ? ` (${pname(turn)})` : ''}`,
+      desc: [scheduleText(c) + (c.rotate ? ', taking turns' : ''), late && `Was due ${fmtDay(c.due_date)}.`, c.notes, click && `Mark it done in Roomies: ${click}`].filter(Boolean).join('\n\n'),
+      url: click });
+  });
+  if (who === 'house' && setting('cal_meals') === '1')
+    for (const m of db.prepare('SELECT * FROM meals WHERE deleted_at IS NULL AND date BETWEEN ? AND ?').all(addDays(today, -14), until))
+      events.push({ uid: `meal-${m.id}`, date: m.date, cat: 'Dinner', url: click,
+        title: `Dinner: ${m.name}${m.cook ? ` (${pname(m.cook)} cooking)` : ''}`, desc: JSON.parse(m.ingredients).join(', ') });
+  return icsCalendar(name, events);
+}
+
+// Publish through ntfy's JSON API, which takes buttons. Each "Done" button POSTs straight to this
+// server from the phone (it's on the tailnet), as that person.
+function ntfyPublish(cfg, topic, msg) {
+  return fetch(cfg.server || 'https://ntfy.sh', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ topic, ...(cfg.click && { click: cfg.click }), ...msg }),
+  }).then(r => { if (!r.ok) throw new Error(`ntfy ${r.status}`); });
+}
+// Every morning at REMIND_HOUR: what's due today (for chores that remind on the day) and what's
+// overdue (for chores that nag), one notification per person. A personal chore only goes to its owner;
+// a shared one to whoever's job it is, or both of you if it's anyone's.
+function choreReminders() {
+  const now = new Date(), today = localDate(now);
+  if (now.getHours() < REMIND_HOUR) return;
+  const cfg = readNtfy();
+  if (!cfg) return;
+  const due = db.prepare(`SELECT * FROM chores WHERE deleted_at IS NULL AND due_date IS NOT NULL AND reminded_on IS NOT ?
+    AND ((remind_due AND due_date = ?) OR (remind_overdue AND due_date < ?)) ORDER BY due_date, id`).all(today, today, today);
+  if (!due.length) return;
+  const mark = db.prepare('UPDATE chores SET reminded_on = ? WHERE id = ?');
+  const byPerson = new Map();
+  for (const c of due) {
+    mark.run(today, c.id);
+    for (const p of c.owner ? [c.owner] : c.assignee ? [c.assignee] : people().map(p => p.id))
+      byPerson.set(p, [...byPerson.get(p) ?? [], c]);
+  }
+  for (const [pid, cs] of byPerson) {
+    const topic = cfg.topics?.[pid];
+    if (!topic) continue;
+    const when = c => { const n = dayDiff(c.due_date, today); return n === 0 ? 'due today' : n === 1 ? 'a day overdue' : `${n} days overdue`; };
+    ntfyPublish(cfg, topic, {
+      title: cs.length === 1 ? cs[0].name : `${cs.length} chores`,
+      message: cs.map(c => cs.length === 1 ? `${when(c)[0].toUpperCase()}${when(c).slice(1)}.${c.notes ? ' ' + c.notes : ''}` : `${c.name}: ${when(c)}`).join('\n'),
+      tags: ['broom'],
+      ...(cfg.click && { actions: cs.slice(0, 3).map(c => ({
+        action: 'http', label: cs.length === 1 ? 'Done' : `Done: ${c.name.slice(0, 24)}`, method: 'POST', clear: cs.length === 1,
+        url: `${cfg.click}/api/chores/${c.id}/done`,
+        headers: { 'content-type': 'application/json', 'x-person': String(pid) },
+        body: JSON.stringify({ due: c.due_date }),
+      })) }),
+    }).catch(err => console.error('ntfy', err.message));
+    console.log(`reminded ${pname(pid)} about ${cs.length} chore${cs.length === 1 ? '' : 's'}`);
+  }
+}
+
 const logRow = (actor, action, verb, table, id) => {
   const r = row(table, id);
   log(actor, SECTION[table], action, `${verb} the ${NOUN[table]} ${DESCRIBE[table](r)}`, { table, id, data: r });
@@ -727,7 +965,7 @@ if (!db.prepare('SELECT COUNT(*) n FROM events').get().n) {
 // Everything, deleted rows included. The weekly snapshot writes this next to the .db copy.
 function dump() {
   const out = { exported_at: new Date().toISOString() };
-  for (const t of ['people', 'expenses', 'recurring', 'groceries', 'stickies', 'house', 'notes', 'games', 'plays', 'meals', 'restock_skips', 'events'])
+  for (const t of ['people', 'expenses', 'recurring', 'groceries', 'stickies', 'house', 'notes', 'games', 'plays', 'meals', 'restock_skips', 'chores', 'chore_log', 'settings', 'events'])
     out[t] = db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all();
   return out;
 }
@@ -759,6 +997,8 @@ backup();
 setInterval(backup, 6 * 60 * 60 * 1000);
 sendReminders();
 setInterval(sendReminders, 5 * 60 * 1000);
+choreReminders();
+setInterval(choreReminders, 5 * 60 * 1000);
 
 // Games without the model's icon yet (added before icons, or while Ollama was down) get a stand-in now
 // and the model's pick shortly after.
@@ -771,14 +1011,16 @@ queueAisles(db.prepare("SELECT id FROM groceries WHERE deleted_at IS NULL AND do
   .map(g => g.id).filter(id => row('groceries', id).aisle_by === 'guess' || placeAisle(id)));
 
 const routes = {
-  'GET /api/state': () => state(),
+  'GET /api/state': ({ actor }) => state(actor),
   'GET /api/version': () => ({ version }),
 
-  'GET /api/history': ({ query }) => {
+  'GET /api/history': ({ query, actor }) => {
     const section = query.get('section');
     const before = Number(query.get('before')) || 2 ** 53;
-    const where = `id < ?${section ? ' AND section = ?' : ''}`;
-    const args = section ? [before, section] : [before];
+    // Nobody sees the history of the other person's personal chores.
+    const where = `id < ?${section ? ' AND section = ?' : ''} AND NOT (ref_table = 'chores'
+      AND ref_id IN (SELECT id FROM chores WHERE owner IS NOT NULL AND owner IS NOT ?))`;
+    const args = section ? [before, section, actor] : [before, actor];
     const events = db.prepare(`SELECT id, at, person, section, action, summary, ref_table, ref_id FROM events
       WHERE ${where} ORDER BY id DESC LIMIT 100`).all(...args);
     // A delete can be undone while the row is still deleted, from its latest delete only.
@@ -805,6 +1047,7 @@ const routes = {
   'POST /api/restore': ({ body, actor }) => {
     const { table } = body, id = Number(body.id);
     if (!(table in SECTION) || !row(table, id)?.deleted_at) throw Object.assign(new Error("That's already back"), { code: 400 });
+    if (table === 'chores' && row(table, id).owner && row(table, id).owner !== actor) fail("That's not yours to bring back");
     const when = row(table, id).deleted_at;
     db.prepare(`UPDATE ${table} SET deleted_at = NULL WHERE id = ?`).run(id);
     // A game's results went with it, so they come back with it.
@@ -928,7 +1171,7 @@ const routes = {
       .run(m.date, m.name, JSON.stringify(m.ingredients), m.cook);
     logRow(actor, 'add', 'planned', 'meals', Number(lastInsertRowid));
     bump();
-    return { ...state(), added: Number(lastInsertRowid) };
+    return { ...state(actor), added: Number(lastInsertRowid) };
   },
   'PATCH /api/meals/:id': ({ id, body, actor }) => {
     const before = row('meals', id);
@@ -957,12 +1200,91 @@ const routes = {
     }
     queueAisles(ids.filter(placeAisle));
     bump();
-    return { ...state(), added: ids.length };
+    return { ...state(actor), added: ids.length };
   },
   'POST /api/meals/ingredients': async ({ body }) => {
     const name = String(body.name ?? '').trim();
     if (!name) throw Object.assign(new Error('Name the meal first'), { code: 400 });
     return { ingredients: await askModel(() => suggestIngredients(name)) };
+  },
+
+  // ---------- chores ----------
+  'POST /api/chores': ({ body, actor }) => {
+    const c = choreFields(body, actor);
+    const { lastInsertRowid } = db.prepare(`INSERT INTO chores (name, notes, owner, assignee, rotate, repeat, every, weekdays, anchor, due_date,
+      remind_due, remind_overdue, reminded_on, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(c.name, c.notes, c.owner, c.assignee, c.rotate, c.repeat, c.every, c.weekdays, c.anchor, c.due_date,
+        c.remind_due, c.remind_overdue, c.reminded_on, actor);
+    logRow(actor, 'add', 'added', 'chores', Number(lastInsertRowid));
+    bump();
+    return { ...state(actor), added: Number(lastInsertRowid) };
+  },
+  'PATCH /api/chores/:id': ({ id, body, actor }) => {
+    const before = choreFor(id, actor);
+    const c = choreFields(body, actor);
+    db.prepare(`UPDATE chores SET name = ?, notes = ?, owner = ?, assignee = ?, rotate = ?, repeat = ?, every = ?, weekdays = ?, anchor = ?,
+      due_date = ?, remind_due = ?, remind_overdue = ?, reminded_on = ? WHERE id = ?`)
+      .run(c.name, c.notes, c.owner, c.assignee, c.rotate, c.repeat, c.every, c.weekdays, c.anchor, c.due_date,
+        c.remind_due, c.remind_overdue, c.due_date === before.due_date ? before.reminded_on : c.reminded_on, id);
+    log(actor, 'chores', 'edit', `edited the chore ${DESCRIBE.chores(row('chores', id))}`, { table: 'chores', id, data: { before } });
+    bump();
+  },
+  'DELETE /api/chores/:id': ({ id, actor }) => { choreFor(id, actor); softDelete(actor, 'chores', id); bump(); },
+  // Done (or skipped) on a day, today unless you say otherwise. due: the due date the person was looking at,
+  // so a notification's Done button tapped after the other person already did it doesn't count it twice.
+  'POST /api/chores/:id/done': ({ id, body, actor }) => {
+    const c = choreFor(id, actor);
+    if (body.due && body.due !== c.due_date) return { ...state(actor), already: true };
+    if (!c.due_date) fail("That one's already done");
+    const skip = !!body.skip;
+    if (skip && c.repeat === 'once') fail("A one-off can't be skipped. Change its day instead");
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? '') && body.date <= localDate() ? body.date : localDate();
+    const next = nextDue(c, day, { skip });
+    // Taking turns: whoever didn't do it this time is up next.
+    const turn = c.rotate && !skip ? otherOf(actor ?? c.assignee) ?? c.assignee : c.assignee;
+    const { lastInsertRowid } = db.prepare('INSERT INTO chore_log (chore_id, person, skipped, date, prev_due, prev_assignee) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(c.id, actor, skip ? 1 : 0, day, c.due_date, c.assignee);
+    db.prepare('UPDATE chores SET due_date = ?, assignee = ? WHERE id = ?').run(next, turn, c.id);
+    const then = next ? `, next ${fmtDay(next)}${c.rotate && turn ? ` (${pname(turn)}'s turn)` : ''}` : '';
+    log(actor, 'chores', skip ? 'skip' : 'done', `${skip ? 'skipped' : 'did'} "${c.name}"${day === localDate() ? '' : ` on ${fmtDay(day)}`}${then}`,
+      { table: 'chores', id: c.id, data: row('chore_log', Number(lastInsertRowid)) });
+    bump();
+    return { ...state(actor), logged: Number(lastInsertRowid), next };
+  },
+  // Undo the latest done or skip: the chore goes back to when it was due and whose turn it was.
+  'DELETE /api/chore-log/:id': ({ id, actor }) => {
+    const l = row('chore_log', id);
+    if (!l || l.deleted_at) fail("That's already undone");
+    const c = choreFor(l.chore_id, actor);
+    const latest = db.prepare('SELECT MAX(id) id FROM chore_log WHERE chore_id = ? AND deleted_at IS NULL').get(c.id).id;
+    if (latest !== l.id) fail('Only the latest one can be undone');
+    db.prepare("UPDATE chore_log SET deleted_at = datetime('now') WHERE id = ?").run(id);
+    db.prepare('UPDATE chores SET due_date = ?, assignee = ? WHERE id = ?').run(l.prev_due, l.prev_assignee, c.id);
+    log(actor, 'chores', 'undone', `undid ${l.skipped ? 'skipping' : 'doing'} "${c.name}" on ${fmtDay(l.date)}`, { table: 'chores', id: c.id, data: l });
+    bump();
+  },
+  // Calendar settings and this person's feed links (made on first ask).
+  'GET /api/calendar': ({ actor }) => {
+    if (!actor) fail('Pick who you are first');
+    return { on: setting('cal_on') === '1', meals: setting('cal_meals') === '1', base: CAL_URL,
+      house: `/cal/${calToken('house')}.ics`, mine: `/cal/${calToken(actor)}.ics` };
+  },
+  'PUT /api/calendar': ({ body, actor }) => {
+    for (const [k, key, what] of [['on', 'cal_on', 'calendar sync'], ['meals', 'cal_meals', 'dinners on the house calendar']]) {
+      if (!(k in body) || (setting(key) === '1') === !!body[k]) continue;
+      setSetting(key, body[k] ? '1' : '0');
+      log(actor, 'chores', 'edit', `turned ${body[k] ? 'on' : 'off'} ${what}`);
+    }
+    bump();
+    return routes['GET /api/calendar']({ actor });
+  },
+  // New links: anything subscribed to the old ones stops updating.
+  'POST /api/calendar/reset': ({ actor }) => {
+    if (!actor) fail('Pick who you are first');
+    calToken('house', { fresh: true }); calToken(actor, { fresh: true });
+    log(actor, 'chores', 'edit', 'made new calendar links');
+    bump();
+    return routes['GET /api/calendar']({ actor });
   },
 
   'POST /api/stickies': ({ body, actor }) => {
@@ -1016,7 +1338,7 @@ const routes = {
     logRow(actor, 'add', 'added', 'games', id);
     if (!GAME_ICONS[body.icon]) queueIcon(id);
     bump();
-    return { ...state(), added: id };
+    return { ...state(actor), added: id };
   },
   // icon: a name sets it by hand, 'auto' hands it back to the model.
   'PATCH /api/games/:id': ({ id, body, actor }) => {
@@ -1059,7 +1381,7 @@ const routes = {
       .run(game.id, body.date || localDate(), winner, rounds && JSON.stringify(rounds), secs > 0 && secs < 6 * 3600 ? secs : null);
     logRow(actor, 'add', 'recorded', 'plays', Number(lastInsertRowid));
     bump();
-    return { ...state(), added: Number(lastInsertRowid) };
+    return { ...state(actor), added: Number(lastInsertRowid) };
   },
   'DELETE /api/plays/:id': ({ id, actor }) => { softDelete(actor, 'plays', id); bump(); },
 
@@ -1094,9 +1416,16 @@ const server = http.createServer(async (req, res) => {
         // Who did it, for the history log. Clients send the person picked on that phone.
         const actor = Number(req.headers['x-person']) || null;
         const out = await fn({ body, id: m[1] && Number(m[1]), query: url.searchParams, actor });
-        return send(res, 200, out ?? state());
+        return send(res, 200, out ?? state(actor));
       }
       return send(res, 404, { error: 'not found' });
+    }
+    // Calendar feeds. The only thing meant to be reachable from outside the tailnet (see CAL_URL).
+    if (p.startsWith('/cal/') && req.method === 'GET') {
+      const ics = calendarFeed(path.basename(p, '.ics'));
+      if (!ics) return send(res, 404, 'not found', 'text/plain');
+      res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-cache' });
+      return res.end(ics);
     }
     if (p.startsWith('/receipts/')) {
       const f = path.join(RECEIPTS, path.basename(p));

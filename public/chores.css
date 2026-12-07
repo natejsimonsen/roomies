@@ -1,0 +1,82 @@
+/* Chores: rows grouped by when they're due (Overdue, Today, This week, Later), each with a due
+   pill and a check button. Tinted by whose job it is (--who from data-person). */
+
+.chores-actions { margin: var(--space-1) 0 var(--space-4); }
+.chores-filter.seg.range { grid-template-columns: repeat(3, 1fr); }
+.chores-filter[hidden] { display: none; }
+
+.chore-row { padding-right: var(--space-2); }
+.chore-open { display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: none; border: 0;
+  margin: 0; padding-inline: 0; color: inherit; font: inherit; cursor: pointer; min-height: 44px; justify-content: center; }
+.chore-open .name { display: block; }
+.chore-open .lock { width: 13px; height: 13px; margin-left: var(--space-1); vertical-align: -1px; color: var(--muted-foreground); }
+.chore-row .chore-check { flex: none; color: var(--who, var(--primary)); }
+.dark .chore-row:not([data-person]) .chore-check { color: var(--primary-strong); }
+.chore-row[data-state=done] .name { color: var(--muted-foreground); text-decoration: line-through; }
+.chore-row[data-state=done] .ico { background: var(--muted); color: var(--muted-foreground); }
+
+/* The due pill: red when late, the accent today, quiet otherwise. */
+.chore-due { flex: none; padding: 2px var(--space-2); border-radius: var(--radius-pill); white-space: nowrap;
+  font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; background: var(--muted); color: var(--muted-foreground); }
+.chore-due[data-state=overdue] { background: color-mix(in oklab, var(--destructive) 14%, var(--card)); color: var(--destructive); }
+.chore-due[data-state=today] { background: var(--primary); color: var(--primary-foreground); }
+.chore-due[data-state=done] { display: none; }
+.chore-group[data-group=overdue] .group-head h2 { color: var(--destructive); }
+
+/* Empty state: a few starting points. */
+.chore-ideas { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-5); max-width: 420px; }
+.chore-ideas[hidden] { display: none; }
+
+/* Who's been doing the shared ones: a split bar in each person's color. */
+.chores-fair { display: grid; gap: var(--space-2); padding: var(--space-4); margin-bottom: var(--space-6); }
+.chores-fair[hidden] { display: none; }
+.fair-head { display: flex; justify-content: space-between; font-size: var(--text-sm); font-weight: 600; }
+.fair-head .muted { font-weight: 500; }
+.fair-bar { display: flex; gap: 3px; height: 8px; border-radius: var(--radius-pill); overflow: hidden; background: var(--muted); }
+.fair-bar span { background: var(--who); min-width: 6px; }
+.fair-legend { display: flex; gap: var(--space-4); font-size: var(--text-sm); color: var(--muted-foreground); }
+.fair-legend span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.fair-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--who); }
+.fair-legend b { color: var(--foreground); font-variant-numeric: tabular-nums; }
+
+/* The chores tab gets the same "something's due" dot as Notes. */
+.tabbar [data-tab=chores][data-due] { position: relative; }
+.tabbar [data-tab=chores][data-due]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 8px); width: 9px; height: 9px;
+  border-radius: 50%; background: oklch(.6 .2 25); box-shadow: 0 0 0 2px var(--background); }
+
+/* Detail sheet */
+.chore-status { display: grid; gap: 2px; padding: var(--space-4); border-radius: var(--radius-card); background: var(--muted); }
+.chore-status strong { font-family: var(--font-display); font-size: var(--text-xl); font-weight: 700; letter-spacing: -0.02em; }
+.chore-status[data-state=overdue] strong { color: var(--destructive); }
+.chore-when { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4);
+  font-size: var(--text-sm); color: var(--muted-foreground); }
+.chore-when .input { width: auto; }
+.chore-notes { margin: var(--space-4) 0 0; white-space: pre-wrap; font-size: var(--text-sm); line-height: 1.45; }
+.chore-history { margin-top: var(--space-5); }
+.chore-history ul { list-style: none; margin: 0; padding: 0; }
+.chore-history li { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; font-size: var(--text-sm); }
+.chore-history li > span:first-of-type { flex: 1; }
+.chore-history li i { width: 8px; height: 8px; border-radius: 50%; background: var(--who, var(--muted-foreground)); flex: none; }
+.chore-history li .btn { margin-block: -4px; margin-right: calc(-1 * var(--space-3)); }
+
+/* Edit sheet: "Every [3] days" on one line, and the week as seven round toggles. */
+.chore-every-line { display: flex; align-items: center; gap: var(--space-3); }
+.chore-every-line .input { width: 88px; }
+.field[hidden] { display: none; }
+.chore-days { display: flex; gap: var(--space-1); }
+.chore-days label { flex: 1; display: flex; cursor: pointer; }
+.chore-days input { position: absolute; opacity: 0; pointer-events: none; }
+.chore-days span { flex: 1; display: grid; place-items: center; height: 40px; max-width: 44px; margin: 0 auto; border-radius: 50%;
+  border: 1px solid var(--input); font-size: var(--text-sm); font-weight: 600; color: var(--muted-foreground); }
+.chore-days input:checked + span { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.chore-days input:focus-visible + span { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* Calendar sheet */
+.cal-feed { display: grid; gap: var(--space-3); padding: var(--space-4); margin: var(--space-3) 0;
+  border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--card); }
+.cal-feed strong { font-weight: 600; }
+.cal-feed p { margin: 2px 0 0; }
+.cal-feed-actions { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--space-2); }
+.cal-feed-actions .btn { text-decoration: none; }
+#cal-body .warn { margin: var(--space-3) 0; font-size: var(--text-sm); line-height: 1.45; }
+#cal-reset { margin-top: var(--space-2); }

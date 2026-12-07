@@ -11,7 +11,7 @@ app does.
 - `public/` is served as-is. No bundler, no framework, no npm runtime
   dependencies. Scripts are classic `<script>` tags that share one global
   scope, loaded in order: `app.js`, `game-library.js`, `games.js`,
-  `history.js`, `meals.js`. The later files use helpers from `app.js` (`$`,
+  `history.js`, `meals.js`, `chores.js`. The later files use helpers from `app.js` (`$`,
   `api`, `act`, `who`, `toast`...) and `history.js` and `meals.js` use
   `dayStr`/`daysAgo` from `games.js`.
 - `public/game-library.js` is plain data (`GAME_ICONS`, `GAME_LIBRARY`) read
@@ -34,12 +34,23 @@ app does.
   adds the ones not already on the list and sets `listed_at`, which an
   ingredient edit clears. Note reminders (`sendReminders()`) go to both
   phones once per `due_date` (`reminded_on`).
+- Chores (`chores`, `chore_log`) are the one place data is per person:
+  `owner` set means only that person ever sees it. `state(actor)` and
+  `GET /api/history` filter on the asking person, and every chore route goes
+  through `choreFor(id, actor)`. Keep that true for anything new that reads
+  chores (and never add chore events to `NOTIFY`). Done/skip writes a
+  `chore_log` row holding the previous due date and turn; undo is
+  `DELETE /api/chore-log/:id` (latest only), which puts them back.
+  `choreReminders()` pings once a day per chore (`reminded_on`) with ntfy
+  action buttons that POST `/api/chores/:id/done` with `{ due }`, so a stale
+  tap is a no-op. `/cal/<token>.ics` (`calendarFeed()`) is the only route
+  meant to be reachable from outside the tailnet; tokens live in `settings`.
 - Screens are `<section id="tab-NAME" class="tab">` switched by `showTab()`.
   Games, History, Shopping and Meals aren't in the tab bar; `MODE_HOME` in `app.js` says where
   their Done button goes back to.
 - Each feature has its own CSS file on top of `style.css` (tokens, shared
   components): `form.css`, `desktop.css`, `games.css`, `scorer.css` (the
-  full-screen scorer), `history.css`, `shop.css` (also restock), `meals.css`, `zelle.css`.
+  full-screen scorer), `history.css`, `shop.css` (also restock), `meals.css`, `zelle.css`, `chores.css`.
 - The app stops polling while any `<dialog>` is open, so a sheet never
   re-renders under someone's thumb. Anything a dialog needs to watch live
   fetches it itself (see `watchIcon()` in `games.js`).

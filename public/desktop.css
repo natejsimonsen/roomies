@@ -6,7 +6,7 @@
   :root {
     --col: 640px;           /* the one column everything aligns to */
     --col-pad: 20px;        /* inner gutter, same as phone */
-    --dock-w: 400px;
+    --dock-w: 460px;
     --dock-h: 64px;
     --dock-gap: 24px;       /* the dock's lift off the bottom edge */
   }

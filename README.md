@@ -21,6 +21,17 @@ npm dependencies at runtime, and a single SQLite database.
   tab. Type the ingredients, pick a meal you've made before, or let the local
   model suggest them; one tap puts whatever isn't already on the grocery list
   there, sorted by aisle.
+- **Chores.** Things that come round again: water the plants every 5 days
+  (counted from when you last did it), wash the sheets every Sunday, clean the
+  bathroom every other Saturday, change the air filter every 3 months. Shared
+  chores can be on either of you, on one of you, or take turns; **Just me**
+  chores are private, and your roommate never sees them, not even in History.
+  Tick one off and it moves to its next day (Undo puts it back), skip one
+  you're away for, and see who's been doing the shared ones lately. Each chore
+  can remind you at 9 AM the day it's due and nudge every morning it's overdue,
+  with a **Done** button right in the notification. **Calendar** gives a
+  house calendar (shared chores, plus planned dinners if you like) and a
+  private one per person to subscribe to in Apple or Google Calendar.
 - **Money.** Charge your roommate for something, split it in half, all of it,
   a custom amount, or item by item from a receipt. Mark charges paid one at a
   time or all at once. Rent and other bills can repeat weekly or monthly.
@@ -78,6 +89,7 @@ Everything else works without it.
 | `BACKUP_DIR` | `~/RoomiesBackup` | Where the weekly snapshot goes. |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | |
 | `VISION_MODEL` | `gemma4:12b` | |
+| `CAL_URL` | | Public address for calendar feeds, for Google Calendar. See below. |
 
 ### Getting it onto your phones
 
@@ -126,6 +138,26 @@ writes `data/ntfy.json` with a long random topic per person:
 Topics on ntfy.sh are public to anyone who knows the name, which is why
 they're random. `click` is what opens when you tap a notification. You can
 point `server` at your own ntfy; the file is read on every send.
+
+### Calendars
+
+**Chores → Calendar** turns sync on and gives each phone two links: the house
+calendar (shared chores) and that person's private one. They're long random
+`/cal/….ics` addresses; **Make new links** retires the old ones. Turning sync
+off empties every subscribed calendar rather than breaking it.
+
+Apple Calendar fetches from your own devices, so it works over the tailnet as
+is. Google Calendar fetches from Google's servers, which can't reach the
+tailnet, so it needs the feeds (and only the feeds) on the public internet.
+Tailscale Funnel can do that on a separate port, leaving the app private:
+
+```sh
+tailscale funnel --bg --https=8443 --set-path /cal http://127.0.0.1:3456/cal
+CAL_URL=https://<your-machine>.<tailnet>.ts.net:8443  # then restart the server with this set
+```
+
+Calendar apps refresh on their own schedule: Apple about hourly, Google every
+few hours.
 
 ## Backups
 

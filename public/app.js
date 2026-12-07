@@ -56,7 +56,7 @@ function ago(sqlTime) {
 }
 
 // ---------- rendering ----------
-const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games', history: 'History', shop: 'Shopping', meals: 'Meals' };
+const TITLES = { list: 'List', money: 'Money', scan: 'Scan', notes: 'Notes', home: 'Home', games: 'Games', history: 'History', shop: 'Shopping', meals: 'Meals', chores: 'Chores' };
 
 function render() {
   $('#who .avatar-btn').textContent = me ? name(me)[0].toUpperCase() : '?';
@@ -70,6 +70,7 @@ function render() {
   renderDj();
   renderGames();
   renderMeals();
+  renderChores();
   if ($('#tab-history').classList.contains('active')) loadHistory(true);
 }
 
@@ -330,7 +331,7 @@ async function openNotify() {
   if (!me) return openWho();
   const d = $('#notify-dialog');
   const other = S.people.find(p => !isMe(p.id));
-  $('#notify-sub').textContent = `This phone hears when ${who(other?.id)} adds a note or pays you by Zelle, and at 9 AM on the day a note's reminder is due.`;
+  $('#notify-sub').textContent = `This phone hears when ${who(other?.id)} adds a note or pays you by Zelle, and at 9 AM when a note's reminder or one of your chores is due.`;
   $('#notify-body').innerHTML = `<p class="muted small">Loading…</p>`;
   d.showModal();
   let n;

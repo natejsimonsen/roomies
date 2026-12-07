@@ -36,6 +36,7 @@
 <link rel="stylesheet" href="/shop.css">
 <link rel="stylesheet" href="/meals.css">
 <link rel="stylesheet" href="/zelle.css">
+<link rel="stylesheet" href="/chores.css">
 <link rel="stylesheet" href="/desktop.css">
 </head>
 <body>
@@ -82,6 +83,14 @@
     <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></symbol>
     <symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol>
+    <symbol id="i-broom" viewBox="0 0 24 24"><path d="m16 22-1-4"/><path d="M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1"/><path d="M5 14h14l1.97 6.77A1 1 0 0 1 20 22H4a1 1 0 0 1-.97-1.23z"/><path d="m8 22 1-4"/></symbol>
+    <symbol id="i-sprout" viewBox="0 0 24 24"><path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/></symbol>
+    <symbol id="i-bed" viewBox="0 0 24 24"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></symbol>
+    <symbol id="i-shirt" viewBox="0 0 24 24"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></symbol>
+    <symbol id="i-paw" viewBox="0 0 24 24"><circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.05Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
   </defs>
 </svg>
 
@@ -227,6 +236,23 @@
     <div id="backup-card" class="backup-card"></div>
   </section>
 
+  <!-- Chores: what comes round again, shared or just yours. Due ones nudge by ntfy and sit on your calendars. -->
+  <section id="tab-chores" class="tab">
+    <div class="row2 chores-actions">
+      <button id="chore-new" class="btn"><svg class="i"><use href="#i-plus"/></svg>New chore</button>
+      <button id="open-cal" class="btn" data-variant="outline"><svg class="i"><use href="#i-calendar"/></svg>Calendar</button>
+    </div>
+    <div id="chores-filter" class="seg range chores-filter" role="radiogroup" aria-label="Show"></div>
+    <div id="chores-fair" class="card chores-fair" hidden></div>
+    <div id="chores-groups"></div>
+    <div id="chores-empty" class="empty-state" hidden>
+      <svg class="i lg"><use href="#i-broom"/></svg>
+      <h2 id="chores-empty-title">No chores yet</h2>
+      <p id="chores-empty-text">Add the things that come round again. Tap one to start:</p>
+      <div id="chore-ideas" class="chore-ideas"></div>
+    </div>
+  </section>
+
   <section id="tab-notes" class="tab">
     <div class="group-head"><h2>Board</h2><span id="sticky-count" class="count"></span></div>
     <div id="board" class="board"></div>
@@ -269,6 +295,7 @@
   <button data-tab="list"><svg class="i"><use href="#i-cart"/></svg><span>List</span></button>
   <button data-tab="money"><svg class="i"><use href="#i-wallet"/></svg><span>Money</span></button>
   <button data-tab="scan" class="scan-tab" aria-label="Scan"><svg class="i"><use href="#i-camera"/></svg></button>
+  <button data-tab="chores"><svg class="i"><use href="#i-broom"/></svg><span>Chores</span></button>
   <button data-tab="notes"><svg class="i"><use href="#i-note"/></svg><span>Notes</span></button>
   <button data-tab="home"><svg class="i"><use href="#i-home"/></svg><span>Home</span></button>
 </nav>
@@ -496,6 +523,61 @@
   </form>
 </dialog>
 
+<!-- One chore: when it's next due, whose turn, who's done it. Done / Skip / Edit. -->
+<dialog id="chore-detail" class="dialog" aria-labelledby="cd-title">
+  <form method="dialog">
+    <header class="gd-head"><span id="cd-icon" class="gtile lg"></span><div><h2 id="cd-title"></h2><p id="cd-sub"></p></div></header>
+    <section id="cd-body"></section>
+    <footer>
+      <button value="edit" class="btn" data-variant="outline"><svg class="i"><use href="#i-pencil"/></svg>Edit</button>
+      <button value="skip" id="cd-skip" class="btn" data-variant="outline"><svg class="i"><use href="#i-skip"/></svg>Skip</button>
+      <button value="done" id="cd-done" class="btn" autofocus><svg class="i"><use href="#i-check"/></svg>Done</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Adding or editing a chore: what, whose, how often, when next, and how loudly to remind. -->
+<dialog id="chore-dialog" class="dialog" aria-labelledby="chore-title">
+  <form id="chore-form" method="dialog">
+    <header><h2 id="chore-title">New chore</h2></header>
+    <section>
+      <div class="field"><label class="label" for="c-name">Chore</label>
+        <input id="c-name" name="name" class="input" list="chore-idea-list" autocomplete="off" maxlength="80" placeholder="Water the plants, wash the sheets…" required>
+        <datalist id="chore-idea-list"></datalist></div>
+      <div class="field"><span class="label" id="c-whose-label">Whose</span><div id="c-whose" class="pills" role="radiogroup" aria-labelledby="c-whose-label"></div>
+        <p id="c-whose-hint" class="muted small hint"></p></div>
+      <div class="field" id="c-who-field"><span class="label" id="c-who-label">Who does it</span><div id="c-who" class="pills" role="radiogroup" aria-labelledby="c-who-label"></div></div>
+      <div class="field"><span class="label" id="c-repeat-label">Repeats</span><div id="c-repeat" class="pills" role="radiogroup" aria-labelledby="c-repeat-label"></div></div>
+      <div id="c-every-field" class="field chore-every">
+        <label class="label" for="c-every">Every</label>
+        <div class="chore-every-line"><input id="c-every" name="every" type="number" inputmode="numeric" min="1" step="1" class="input"><span id="c-every-unit"></span></div>
+      </div>
+      <div id="c-days-field" class="field"><span class="label" id="c-days-label">On</span><div id="c-days" class="chore-days" role="group" aria-labelledby="c-days-label"></div></div>
+      <div class="field"><label class="label" for="c-due" id="c-due-label">Next due</label><input id="c-due" name="due" type="date" class="input" required>
+        <p id="c-schedule-hint" class="muted small hint"></p></div>
+      <div class="field"><span class="label">Reminders</span>
+        <label class="check-line"><input type="checkbox" name="remind_due" class="input"><span><strong>Remind on the day</strong><span class="muted small" id="c-remind-sub"></span></span></label>
+        <label class="check-line"><input type="checkbox" name="remind_overdue" class="input"><span><strong>Nudge every morning it's overdue</strong><span class="muted small">Until it's done or skipped.</span></span></label></div>
+      <div class="field"><label class="label" for="c-notes">Notes <span class="muted">(optional)</span></label><textarea id="c-notes" name="notes" class="textarea" rows="2" maxlength="1000" placeholder="Which plants, where the spare sheets are…"></textarea></div>
+      <p id="chore-error" class="error" role="alert"></p>
+    </section>
+    <footer>
+      <button value="delete" id="chore-delete" class="btn danger-ghost" data-variant="ghost">Delete</button>
+      <button value="cancel" formnovalidate class="btn" data-variant="outline">Cancel</button>
+      <button value="save" id="chore-save" class="btn">Add chore</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Calendar sync: subscribe links for the house calendar and your private one. -->
+<dialog id="cal-dialog" class="dialog" aria-labelledby="cal-title">
+  <form method="dialog">
+    <header><h2 id="cal-title">Calendar</h2><p>Chores show up in Apple or Google Calendar and stay up to date as you tick them off.</p></header>
+    <section id="cal-body"></section>
+    <footer><button value="close" class="btn" data-variant="outline">Done</button></footer>
+  </form>
+</dialog>
+
 <div id="toast" class="toast-lite" role="status" aria-live="polite"></div>
 
 <script src="/vendor/qrcode.min.js"></script>
@@ -504,6 +586,7 @@
 <script src="/games.js"></script>
 <script src="/history.js"></script>
 <script src="/meals.js"></script>
+<script src="/chores.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
 </body>
 </html>
