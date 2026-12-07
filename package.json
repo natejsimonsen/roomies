@@ -2,7 +2,7 @@
   "name": "roomies",
   "private": true,
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning server.js"
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning server.js"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

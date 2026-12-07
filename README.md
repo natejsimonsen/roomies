@@ -81,6 +81,9 @@ Everything else works without it.
 
 ### Settings
 
+Set these in the environment, or in a `.env` file next to `server.js`
+(git-ignored), which `npm start` reads.
+
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `3456` | |
@@ -153,7 +156,7 @@ Tailscale Funnel can do that on a separate port, leaving the app private:
 
 ```sh
 tailscale funnel --bg --https=8443 --set-path /cal http://127.0.0.1:3456/cal
-CAL_URL=https://<your-machine>.<tailnet>.ts.net:8443  # then restart the server with this set
+echo 'CAL_URL=https://<your-machine>.<tailnet>.ts.net:8443' >> .env  # then restart the server
 ```
 
 Calendar apps refresh on their own schedule: Apple about hourly, Google every
