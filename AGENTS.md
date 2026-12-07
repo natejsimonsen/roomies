@@ -118,8 +118,12 @@ There's no test suite. Check changes by running the app and looking at it.
 
 ## Running for real
 
-The live server runs detached on the Mac mini on port 3456, logging to
-`data/server.log`, reached through `tailscale serve`. Restart it after
-changing `server.js`; changes under `public/` are picked up on reload. Back up
+The live server runs on the Mac mini on port 3456 as the LaunchAgent
+`~/Library/LaunchAgents/dev.nate.roomies.plist` (starts at login, restarted if
+it dies), reading `.env` and logging to `data/server.log`. It's reached through
+`tailscale serve`; only `/cal` is public, through `tailscale funnel` on 8443.
+Restart it after changing `server.js` with
+`launchctl kickstart -k gui/$(id -u)/dev.nate.roomies` (don't start a second
+copy with `npm start`); changes under `public/` are picked up on reload. Back up
 `data/roomies.db` with `sqlite3 ... ".backup ..."` before deploying a
 migration.
