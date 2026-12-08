@@ -121,7 +121,13 @@ There's no test suite. Check changes by running the app and looking at it.
 The live server runs on the Mac mini on port 3456 as the LaunchAgent
 `~/Library/LaunchAgents/dev.nate.roomies.plist` (starts at login, restarted if
 it dies), reading `.env` and logging to `data/server.log`. It's reached through
-`tailscale serve`; only `/cal` is public, through `tailscale funnel` on 8443.
+`tailscale serve`; only `/cal` is public, through `tailscale funnel` on port 443
+of a second, calendar-only Tailscale node, `roomies-cal` (userspace `tailscaled`
+run by the LaunchAgent `dev.nate.roomies-cal-tailscale`, state and socket in
+`~/.local/share/roomies-cal-tailscale`; pass `--socket=` to the `tailscale` CLI).
+`CAL_URL` points there. The older funnel on the Mac's own name at `:8443/cal` is
+kept so existing Apple subscriptions keep working. A Tailscale re-login wipes
+serve/funnel config and can rename the node: re-run both if links go dead.
 Restart it after changing `server.js` with
 `launchctl kickstart -k gui/$(id -u)/dev.nate.roomies` (don't start a second
 copy with `npm start`); changes under `public/` are picked up on reload. Back up

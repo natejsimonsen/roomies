@@ -152,12 +152,21 @@ off empties every subscribed calendar rather than breaking it.
 Apple Calendar fetches from your own devices, so it works over the tailnet as
 is. Google Calendar fetches from Google's servers, which can't reach the
 tailnet, so it needs the feeds (and only the feeds) on the public internet.
-Tailscale Funnel can do that on a separate port, leaving the app private:
+Tailscale Funnel can do that, leaving the app private. Google won't fetch
+from a non-standard port like 8443, and Funnel makes a whole port public, so
+give the feeds their own small Tailscale node whose port 443 serves only `/cal`:
 
 ```sh
-tailscale funnel --bg --https=8443 --set-path /cal http://127.0.0.1:3456/cal
-echo 'CAL_URL=https://<your-machine>.<tailnet>.ts.net:8443' >> .env  # then restart the server
+D=~/.local/share/roomies-cal-tailscale; mkdir -p $D
+tailscaled --tun=userspace-networking --statedir=$D --socket=$D/tailscaled.sock --port=0 &  # run it as a LaunchAgent for real
+tailscale --socket=$D/tailscaled.sock up --hostname=roomies-cal   # approve it, and turn off key expiry
+tailscale --socket=$D/tailscaled.sock funnel --bg --set-path /cal http://127.0.0.1:3456/cal
+echo 'CAL_URL=https://roomies-cal.<tailnet>.ts.net' >> .env  # then restart the server
 ```
+
+If you don't need Google, a Funnel on another port of the main machine is
+simpler:
+`tailscale funnel --bg --https=8443 --set-path /cal http://127.0.0.1:3456/cal`.
 
 Calendar apps refresh on their own schedule: Apple about hourly, Google every
 few hours.
