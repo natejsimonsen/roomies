@@ -1423,6 +1423,8 @@ const server = http.createServer(async (req, res) => {
     // Calendar feeds. The only thing meant to be reachable from outside the tailnet (see CAL_URL).
     if (p.startsWith('/cal/') && req.method === 'GET') {
       const ics = calendarFeed(path.basename(p, '.ics'));
+      // Which calendar app fetched which feed (never the token), to tell whether subscriptions are landing.
+      console.log(`${new Date().toISOString()} cal ${ics ? ics.match(/X-WR-CALNAME:(.*)\r/)[1] : '404'} ${req.headers['user-agent'] || '-'}`);
       if (!ics) return send(res, 404, 'not found', 'text/plain');
       res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-cache' });
       return res.end(ics);
